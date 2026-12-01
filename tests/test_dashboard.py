@@ -9,6 +9,7 @@ from urllib.parse import urlencode
 from fastapi import HTTPException
 from starlette.requests import Request
 
+from sentinel.accounts.store import Session, User
 from sentinel.administration.dashboard import create_dashboard_app
 from sentinel.database.manager import Database
 
@@ -46,7 +47,18 @@ class _DashboardBot:
         await self.database.set_protection_enabled(guild_id, feature, enabled)
 
 
-def _form_request(path: str, values: dict[str, str], origin: str = "http://testserver") -> Request:
+ADMIN = Session(User(1, "operator", "admin"), "csrf-ok", None)
+LIMITED = Session(User(2, "viewer", "user"), "csrf-ok", frozenset({99}))
+
+
+def _form_request(
+    path: str,
+    values: dict[str, str],
+    origin: str = "http://testserver",
+    csrf: str | None = "csrf-ok",
+) -> Request:
+    if csrf is not None:
+        values = {**values, "csrf_token": csrf}
     body = urlencode(values).encode()
     scope = {
         "type": "http",
@@ -81,7 +93,8 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
         self.app = create_dashboard_app(
             self.bot,
             self.database,
-            SimpleNamespace(dashboard_username="operator", dashboard_password="secret"),
+            SimpleNamespace(),
+            SimpleNamespace(),
         )
 
     async def asyncTearDown(self) -> None:
@@ -93,12 +106,14 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
             for route in self.app.routes
             if getattr(route, "path", None) == "/dashboard"
         )
-        response = await route.endpoint("operator", 10, None)
+        response = await route.endpoint(ADMIN, 10, None)
         page = response.body.decode()
 
         self.assertIn("<h1>&lt;Test server&gt;</h1>", page)
         self.assertIn("Anti-spam automod", page)
         self.assertIn("Recent incidents", page)
+        self.assertIn('name="csrf_token" value="csrf-ok"', page)
+        self.assertIn('action="/logout"', page)
         self.assertNotIn("@@", page)
 
     async def test_public_website_links_to_protected_dashboard(self) -> None:
@@ -126,7 +141,7 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
             {"guild_id": "10", "feature": "anti_spam", "enabled": "false"},
         )
 
-        response = await route.endpoint(request)
+        response = await route.endpoint(request, ADMIN)
 
         self.assertEqual(response.status_code, 303)
         self.assertEqual(
@@ -150,7 +165,7 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
         )
 
         with self.assertRaises(HTTPException) as error:
-            await route.endpoint(request)
+            await route.endpoint(request, ADMIN)
 
         self.assertEqual(error.exception.status_code, 403)
         self.assertEqual(await self.database.get_protection_overrides(10), {})
@@ -165,10 +180,50 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
             if getattr(route, "path", None) == "/settings/channels"
         )
         response = await route.endpoint(
-            _form_request("/settings/channels", {"guild_id": "10"})
+            _form_request("/settings/channels", {"guild_id": "10"}), ADMIN
         )
 
         self.assertEqual(response.status_code, 303)
         self.assertIsNone(await self.database.get_alert_channel(10))
         self.assertIsNone(await self.database.get_log_channel(10))
         self.assertEqual(await self.database.get_category_log_channels(10), {})
+
+    async def test_forms_reject_missing_or_wrong_csrf_token(self) -> None:
+        route = next(
+            route
+            for route in self.app.routes
+            if getattr(route, "path", None) == "/settings/protection"
+        )
+        values = {"guild_id": "10", "feature": "anti_spam", "enabled": "false"}
+        for csrf in (None, "wrong"):
+            with self.assertRaises(HTTPException) as error:
+                await route.endpoint(_form_request("/settings/protection", values, csrf=csrf), ADMIN)
+            self.assertEqual(error.exception.status_code, 403)
+        self.assertEqual(await self.database.get_protection_overrides(10), {})
+
+    async def test_user_without_access_cannot_see_or_change_server(self) -> None:
+        dashboard = next(
+            route for route in self.app.routes if getattr(route, "path", None) == "/dashboard"
+        )
+        with self.assertRaises(HTTPException) as error:
+            await dashboard.endpoint(LIMITED, 10, None)
+        self.assertEqual(error.exception.status_code, 404)
+        page = (await dashboard.endpoint(LIMITED, None, None)).body.decode()
+        self.assertNotIn("Test server", page)
+
+        route = next(
+            route
+            for route in self.app.routes
+            if getattr(route, "path", None) == "/settings/protection"
+        )
+        with self.assertRaises(HTTPException) as error:
+            await route.endpoint(
+                _form_request(
+                    "/settings/protection",
+                    {"guild_id": "10", "feature": "anti_spam", "enabled": "false"},
+                ),
+                LIMITED,
+            )
+        self.assertEqual(error.exception.status_code, 404)
+        self.assertEqual(await self.database.get_protection_overrides(10), {})
+

@@ -36,6 +36,7 @@ class Settings:
     dashboard_port: int
     dashboard_username: str
     dashboard_password: str
+    database_url: str
     dashboard_enabled: bool
     alert_cooldown_seconds: int
     owner_user_id: int | None
@@ -70,19 +71,21 @@ class Settings:
         dashboard_enabled = os.getenv("DASHBOARD_ENABLED", "true").strip().lower() in {
             "1", "true", "yes", "on"
         }
+        # Optional bootstrap admin: created once when the users table is empty.
         dashboard_username = os.getenv("DASHBOARD_USERNAME", "").strip()
         dashboard_password = os.getenv("DASHBOARD_PASSWORD", "")
-        if dashboard_enabled and (not dashboard_username or not dashboard_password):
+        database_url = os.getenv("DATABASE_URL", "").strip()
+        if dashboard_enabled and not database_url:
             raise ValueError(
-                "Set DASHBOARD_USERNAME and DASHBOARD_PASSWORD, or disable "
-                "the dashboard with DASHBOARD_ENABLED=false"
+                "DATABASE_URL (PostgreSQL) is required for dashboard logins, or "
+                "disable the dashboard with DASHBOARD_ENABLED=false"
             )
-        if dashboard_enabled and (
-            len(dashboard_password) < 16
+        if dashboard_password and (
+            len(dashboard_password) < 12
             or dashboard_password.lower().startswith(("replace-", "change-me"))
         ):
             raise ValueError(
-                "DASHBOARD_PASSWORD must be at least 16 characters and not an example value"
+                "DASHBOARD_PASSWORD must be at least 12 characters and not an example value"
             )
 
         dashboard_port_variable = (
@@ -102,6 +105,7 @@ class Settings:
             dashboard_port=_integer(dashboard_port_variable, 8080),
             dashboard_username=dashboard_username,
             dashboard_password=dashboard_password,
+            database_url=database_url,
             dashboard_enabled=dashboard_enabled,
             alert_cooldown_seconds=_integer("ALERT_COOLDOWN_SECONDS", 10),
             owner_user_id=_optional_id("BOT_OWNER_ID"),

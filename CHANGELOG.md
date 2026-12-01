@@ -20,3 +20,5 @@
   **Bot updates** channel. The channel must be explicitly configured and
   community-visible.
 - The math challenge is a basic speed bump, not strong bot detection.
+
+- Dashboard: replaced Basic Auth with PostgreSQL-backed login/logout, per-server access, secure session cookies and CSRF protection.

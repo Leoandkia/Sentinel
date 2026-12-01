@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hmac
 import html
 from contextlib import asynccontextmanager
 from typing import AsyncIterator, Protocol
@@ -9,17 +10,17 @@ from urllib.parse import parse_qs, urlsplit
 import discord
 import uvicorn
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
-from fastapi.responses import HTMLResponse, RedirectResponse
-from fastapi.security import HTTPBasic, HTTPBasicCredentials
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from config import Settings
+from sentinel.accounts.store import SESSION_TTL, AccountStore, Session
 from sentinel.database.manager import Database
 from sentinel.logging.categories import LOG_CATEGORIES
 from sentinel.monitoring.server import guild_snapshot
 from sentinel.monitoring.system import system_snapshot
-from sentinel.security.auth import DashboardLoginLimiter, verify_dashboard_credentials
+from sentinel.security.auth import DashboardLoginLimiter
 
-basic_auth = HTTPBasic(auto_error=False)
+SESSION_COOKIE = "__Host-sentinel_session"
 _PROTECTION_LABELS = {
     "anti_raid": (
         "Raid-burst alerts",
@@ -63,37 +64,58 @@ def _channel_options(
     return "".join(options)
 
 
+def _login_page(error: str = "") -> HTMLResponse:
+    notice = f'<p class="error" role="alert">{_escape(error)}</p>' if error else ""
+    return HTMLResponse(
+        """<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport"
+content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark">
+<title>Sign in · Sentinel</title><style>
+:root{color-scheme:dark}*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;
+place-items:center;background:#090d15;color:#e9eef7;font:15px system-ui,sans-serif}
+form{width:min(380px,92vw);background:#101722;border:1px solid #222e3d;border-radius:14px;padding:28px}
+h1{font-size:22px;margin:0 0 20px}label{display:flex;flex-direction:column;gap:7px;color:#aab6c8;
+font-size:12px;margin-bottom:15px}input{background:#0c131d;color:#e5edf8;border:1px solid #222e3d;
+border-radius:8px;padding:11px;font:inherit}button{width:100%;background:#65e6b1;border:0;border-radius:8px;
+padding:11px;color:#08140f;font-weight:750;cursor:pointer}.error{color:#ff8792;margin:0 0 15px;font-size:13px}
+</style></head><body><form method="post" action="/login"><h1>Sign in to Sentinel</h1>"""
+        + notice
+        + """<label>Username<input name="username" autocomplete="username" required maxlength="64"></label>
+<label>Password<input name="password" type="password" autocomplete="current-password" required
+maxlength="256"></label><button type="submit">Sign in</button></form></body></html>""",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
 def create_dashboard_app(
-    bot: DashboardBot, database: Database, settings: Settings
+    bot: DashboardBot,
+    database: Database,
+    settings: Settings,
+    accounts: AccountStore,
 ) -> FastAPI:
     app = FastAPI(title="Sentinel", docs_url=None, redoc_url=None)
     login_limiter = DashboardLoginLimiter()
 
-    async def authenticate(
-        request: Request,
-        credentials: HTTPBasicCredentials | None = Depends(basic_auth),
-    ) -> str:
-        client = request.client.host if request.client else "unknown"
-        if login_limiter.is_limited(client):
+    async def authenticate(request: Request) -> Session:
+        token = request.cookies.get(SESSION_COOKIE)
+        session = await accounts.get_session(token) if token else None
+        if session is None:
             raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail="Too many failed login attempts; try again later",
-                headers={"Retry-After": "60"},
-            )
-        if credentials is None or not verify_dashboard_credentials(
-            credentials.username,
-            credentials.password,
-            settings.dashboard_username,
-            settings.dashboard_password,
-        ):
-            login_limiter.record_failure(client)
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
+                status_code=status.HTTP_303_SEE_OTHER,
                 detail="Authentication required",
-                headers={"WWW-Authenticate": 'Basic realm="Sentinel"'},
+                headers={"Location": "/login"},
             )
-        login_limiter.clear(client)
-        return credentials.username
+        return session
+
+    def require_csrf(session: Session, form: dict[str, str]) -> None:
+        supplied = form.get("csrf_token", "")
+        if not hmac.compare_digest(supplied.encode(), session.csrf_token.encode()):
+            raise HTTPException(status_code=403, detail="Invalid CSRF token")
+
+    def csrf_field(session: Session) -> str:
+        return '<input type="hidden" name="csrf_token" value="{}">'.format(
+            _escape(session.csrf_token)
+        )
 
     def require_same_origin(request: Request) -> None:
         origin = request.headers.get("origin")
@@ -116,15 +138,70 @@ def create_dashboard_app(
             raise HTTPException(status_code=400, detail="Invalid form submission") from error
         return {key: items[-1] for key, items in values.items()}
 
-    def get_guild(guild_id: int) -> discord.Guild:
+    def visible_guilds(session: Session) -> list[discord.Guild]:
+        return [item for item in bot.guilds if session.can_access(item.id)]
+
+    def get_guild(guild_id: int, session: Session) -> discord.Guild:
         guild = next((item for item in bot.guilds if item.id == guild_id), None)
-        if guild is None:
+        if guild is None or not session.can_access(guild_id):
             raise HTTPException(status_code=404, detail="Server not found")
         return guild
 
     @app.get("/health")
     async def health() -> dict[str, str]:
         return {"status": "ok"}
+
+    @app.get("/login", response_class=HTMLResponse)
+    async def login_form() -> HTMLResponse:
+        return _login_page()
+
+    @app.post("/login")
+    async def login(request: Request) -> Response:
+        require_same_origin(request)
+        client = request.client.host if request.client else "unknown"
+        if login_limiter.is_limited(client):
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Too many failed login attempts; try again later",
+                headers={"Retry-After": "60"},
+            )
+        form = await parse_form(request)
+        user = await accounts.authenticate(
+            form.get("username", "")[:64], form.get("password", "")[:256]
+        )
+        if user is None:
+            login_limiter.record_failure(client)
+            response = _login_page("Invalid username or password.")
+            response.status_code = status.HTTP_401_UNAUTHORIZED
+            return response
+        login_limiter.clear(client)
+        token = await accounts.create_session(user)
+        response = RedirectResponse("/dashboard", status_code=status.HTTP_303_SEE_OTHER)
+        response.set_cookie(
+            SESSION_COOKIE,
+            token,
+            max_age=int(SESSION_TTL.total_seconds()),
+            path="/",
+            secure=True,
+            httponly=True,
+            samesite="lax",
+        )
+        return response
+
+    @app.post("/logout")
+    async def logout(
+        request: Request, session: Session = Depends(authenticate)
+    ) -> RedirectResponse:
+        require_same_origin(request)
+        require_csrf(session, await parse_form(request))
+        token = request.cookies.get(SESSION_COOKIE)
+        if token:
+            await accounts.delete_session(token)
+        response = RedirectResponse("/login", status_code=status.HTTP_303_SEE_OTHER)
+        response.delete_cookie(
+            SESSION_COOKIE, path="/", secure=True, httponly=True, samesite="lax"
+        )
+        return response
 
     @app.get("/", response_class=HTMLResponse)
     async def website() -> HTMLResponse:
@@ -192,7 +269,7 @@ rel="noopener noreferrer">Join the Discord</a></div></section>
 <article class="feature"><div class="icon">◷</div><h3>New-account review</h3>
 <p>Optionally apply a brief timeout to suspicious new human accounts while staff review them.</p></article>
 </div></section><section class="callout"><div><h2>Your server, your settings.</h2>
-<p>Sign in with the private deployment operator credentials to view connected servers and update controls.</p>
+<p>Sign in with your account to view connected servers and update controls.</p>
 </div><a class="button" href="/dashboard">Go to the dashboard <span aria-hidden="true">→</span></a></section>
 </main><footer><div class="shell"><span>Sentinel · Free Discord security tools</span>
 <span>Remote dashboard access should use HTTPS.</span></div></footer></body></html>"""
@@ -200,12 +277,12 @@ rel="noopener noreferrer">Join the Discord</a></div></section>
 
     @app.get("/dashboard", response_class=HTMLResponse)
     async def dashboard(
-        _: str = Depends(authenticate),
+        session: Session = Depends(authenticate),
         guild_id: int | None = Query(default=None),
         saved: str | None = Query(default=None),
     ) -> HTMLResponse:
-        guilds = bot.guilds
-        selected = get_guild(guild_id) if guild_id is not None else None
+        guilds = visible_guilds(session)
+        selected = get_guild(guild_id, session) if guild_id is not None else None
         server_rows = "".join(
             "<a class='server-link' href='/dashboard?guild_id={guild_id}'>"
             "<span class='server-icon'>{initial}</span>"
@@ -236,12 +313,13 @@ rel="noopener noreferrer">Join the Discord</a></div></section>
                 protection_cards += (
                     '<article class="control-card"><div><h3>{label}</h3>'
                     '<p>{description}</p></div><form method="post" '
-                    'action="/settings/protection"><input type="hidden" name="guild_id" '
+                    'action="/settings/protection">{csrf}<input type="hidden" name="guild_id" '
                     'value="{guild_id}"><input type="hidden" name="feature" '
                     'value="{feature}"><input type="hidden" name="enabled" '
                     'value="{next_value}"><button class="toggle {state_class}" '
                     'type="submit" aria-label="Turn {label} {next_state}">'
                     '<span></span>{state}</button></form></article>'.format(
+                        csrf=csrf_field(session),
                         label=_escape(label),
                         description=_escape(description),
                         guild_id=selected.id,
@@ -272,13 +350,14 @@ rel="noopener noreferrer">Join the Discord</a></div></section>
                 '<section class="panel"><div class="section-heading"><div>'
                 '<span class="eyebrow">DESTINATIONS</span><h2>Logs & alerts</h2>'
                 '</div></div><form method="post" action="/settings/channels" '
-                'class="routing-form"><input type="hidden" name="guild_id" '
+                'class="routing-form">{csrf}<input type="hidden" name="guild_id" '
                 'value="{guild_id}"><div class="routing-grid">'
                 '<label>Security alert channel<select name="alert_channel_id">'
                 '{alert_options}</select></label><label>Default log channel'
                 '<select name="log_channel_id">{default_options}</select></label>'
                 '{category_inputs}</div><button class="primary" type="submit">'
                 'Save destinations</button></form></section>'.format(
+                    csrf=csrf_field(session),
                     guild_id=selected.id,
                     alert_options=alert_options,
                     default_options=default_options,
@@ -408,7 +487,9 @@ target="_blank" rel="noopener noreferrer">Join the community ↗</a><br>Sentinel
         body = body.replace(
             "@@system_placeholder@@",
             """<div class="topline"><div class="crumb">Control center <span> / </span><b>@@title@@</b></div>
-<div class="operator"><i></i>Deployment operator</div></div>@@notice@@
+<div class="operator"><i></i>@@username@@ ·
+<form method="post" action="/logout" style="display:inline">@@csrf@@<button type="submit"
+style="background:none;border:0;color:inherit;cursor:pointer;font:inherit;text-decoration:underline">Sign out</button></form></div></div>@@notice@@
 <div class="hero"><div><span class="eyebrow">SERVER OVERVIEW</span><h1>@@title@@</h1>
 <p>Monitor activity and configure Sentinel protections for this server.</p></div>@@guild_summary@@</div>
 <div class="system-row"><div class="system-chip">Host CPU <b>@@cpu@@%</b></div>
@@ -421,6 +502,8 @@ Protection actions follow Sentinel's configured policy and Discord permissions. 
 private and serve the panel over HTTPS when accessed remotely. Host status: connected to @@connected@@ server(s).</p>""",
         )
         replacements = {
+            "username": _escape(session.user.username),
+            "csrf": csrf_field(session),
             "server_rows": server_rows,
             "title": title,
             "notice": notice,
@@ -437,15 +520,18 @@ private and serve the panel over HTTPS when accessed remotely. Host status: conn
             body = body.replace(f"@@{key}@@", value)
         return HTMLResponse(body)
 
-    @app.post("/settings/protection", dependencies=[Depends(authenticate)])
-    async def update_protection(request: Request) -> RedirectResponse:
+    @app.post("/settings/protection")
+    async def update_protection(
+        request: Request, session: Session = Depends(authenticate)
+    ) -> RedirectResponse:
         require_same_origin(request)
         form = await parse_form(request)
+        require_csrf(session, form)
         try:
             guild_id = int(form["guild_id"])
         except (KeyError, ValueError) as error:
             raise HTTPException(status_code=400, detail="Invalid server selection") from error
-        get_guild(guild_id)
+        get_guild(guild_id, session)
         feature = form.get("feature", "")
         if feature not in _PROTECTION_LABELS:
             raise HTTPException(status_code=400, detail="Unknown protection feature")
@@ -458,15 +544,18 @@ private and serve the panel over HTTPS when accessed remotely. Host status: conn
             status_code=status.HTTP_303_SEE_OTHER,
         )
 
-    @app.post("/settings/channels", dependencies=[Depends(authenticate)])
-    async def update_channels(request: Request) -> RedirectResponse:
+    @app.post("/settings/channels")
+    async def update_channels(
+        request: Request, session: Session = Depends(authenticate)
+    ) -> RedirectResponse:
         require_same_origin(request)
         form = await parse_form(request)
+        require_csrf(session, form)
         try:
             guild_id = int(form["guild_id"])
         except (KeyError, ValueError) as error:
             raise HTTPException(status_code=400, detail="Invalid server selection") from error
-        guild = get_guild(guild_id)
+        guild = get_guild(guild_id, session)
 
         def channel_id_for(field: str) -> int | None:
             value = form.get(field, "")
@@ -504,15 +593,18 @@ private and serve the panel over HTTPS when accessed remotely. Host status: conn
 
 @asynccontextmanager
 async def serve_dashboard(
-    bot: DashboardBot, database: Database, settings: Settings
+    bot: DashboardBot,
+    database: Database,
+    settings: Settings,
+    accounts: AccountStore | None,
 ) -> AsyncIterator[None]:
-    if not settings.dashboard_enabled:
+    if not settings.dashboard_enabled or accounts is None:
         yield
         return
 
     server = uvicorn.Server(
         uvicorn.Config(
-            create_dashboard_app(bot, database, settings),
+            create_dashboard_app(bot, database, settings, accounts),
             host=settings.dashboard_host,
             port=settings.dashboard_port,
             log_level="warning",

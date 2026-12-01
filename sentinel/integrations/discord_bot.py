@@ -81,7 +81,10 @@ async def _send_embed_response(
 
 
 class SentinelBot(discord.Client):
-    def __init__(self, settings: Settings, database: Database) -> None:
+    def __init__(
+        self, settings: Settings, database: Database, accounts: object | None = None
+    ) -> None:
+        self.accounts = accounts
         intents = discord.Intents.none()
         intents.guilds = True
         intents.guild_messages = True
@@ -1887,7 +1890,7 @@ class SentinelBot(discord.Client):
         )
 
     async def _dashboard_loop(self) -> None:
-        async with serve_dashboard(self, self.database, self.settings):
+        async with serve_dashboard(self, self.database, self.settings, self.accounts):
             await asyncio.Event().wait()
 
     async def _backup_loop(self) -> None:
