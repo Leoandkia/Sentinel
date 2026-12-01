@@ -13,7 +13,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from config import Settings
-from sentinel.accounts.store import SESSION_TTL, AccountStore, Session
+from sentinel.accounts.store import SESSION_TTL, AccountStore, Session, User
 from sentinel.database.manager import Database
 from sentinel.logging.categories import LOG_CATEGORIES
 from sentinel.monitoring.server import guild_snapshot
@@ -64,26 +64,57 @@ def _channel_options(
     return "".join(options)
 
 
-def _login_page(error: str = "") -> HTMLResponse:
-    notice = f'<p class="error" role="alert">{_escape(error)}</p>' if error else ""
-    return HTMLResponse(
-        """<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport"
-content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark">
-<title>Sign in · Sentinel</title><style>
-:root{color-scheme:dark}*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;
+_AUTH_STYLE = """:root{color-scheme:dark}*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;
 place-items:center;background:#090d15;color:#e9eef7;font:15px system-ui,sans-serif}
 form{width:min(380px,92vw);background:#101722;border:1px solid #222e3d;border-radius:14px;padding:28px}
 h1{font-size:22px;margin:0 0 20px}label{display:flex;flex-direction:column;gap:7px;color:#aab6c8;
 font-size:12px;margin-bottom:15px}input{background:#0c131d;color:#e5edf8;border:1px solid #222e3d;
 border-radius:8px;padding:11px;font:inherit}button{width:100%;background:#65e6b1;border:0;border-radius:8px;
 padding:11px;color:#08140f;font-weight:750;cursor:pointer}.error{color:#ff8792;margin:0 0 15px;font-size:13px}
-</style></head><body><form method="post" action="/login"><h1>Sign in to Sentinel</h1>"""
-        + notice
-        + """<label>Username<input name="username" autocomplete="username" required maxlength="64"></label>
-<label>Password<input name="password" type="password" autocomplete="current-password" required
-maxlength="256"></label><button type="submit">Sign in</button></form></body></html>""",
+.alt{margin:18px 0 0;text-align:center;font-size:13px;color:#8793a6}.alt a{color:#65e6b1}"""
+
+
+def _auth_page(
+    title: str, action: str, fields: str, button: str, alt: str, error: str = ""
+) -> HTMLResponse:
+    notice = f'<p class="error" role="alert">{_escape(error)}</p>' if error else ""
+    return HTMLResponse(
+        f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport"
+content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark">
+<title>{title} · Sentinel</title><style>{_AUTH_STYLE}</style></head><body>
+<form method="post" action="{action}"><h1>{title}</h1>{notice}{fields}
+<button type="submit">{button}</button><p class="alt">{alt}</p></form></body></html>""",
         headers={"Cache-Control": "no-store"},
+    )
+
+
+def _login_page(error: str = "", registration: bool = True) -> HTMLResponse:
+    return _auth_page(
+        "Sign in to Sentinel",
+        "/login",
+        '<label>Username<input name="username" autocomplete="username" required maxlength="64"></label>'
+        '<label>Password<input name="password" type="password" autocomplete="current-password" '
+        'required maxlength="256"></label>',
+        "Sign in",
+        'No account? <a href="/register">Create one</a>' if registration else "",
+        error,
+    )
+
+
+def _register_page(error: str = "") -> HTMLResponse:
+    return _auth_page(
+        "Create your account",
+        "/register",
+        '<label>Username<input name="username" autocomplete="username" required minlength="3" '
+        'maxlength="64" pattern="[A-Za-z0-9_.\\-]+"></label>'
+        '<label>Password (12+ characters)<input name="password" type="password" '
+        'autocomplete="new-password" required minlength="12" maxlength="256"></label>'
+        '<label>Confirm password<input name="confirm" type="password" '
+        'autocomplete="new-password" required minlength="12" maxlength="256"></label>',
+        "Create account",
+        'Already registered? <a href="/login">Sign in</a>',
+        error,
     )
 
 
@@ -95,6 +126,8 @@ def create_dashboard_app(
 ) -> FastAPI:
     app = FastAPI(title="Sentinel", docs_url=None, redoc_url=None)
     login_limiter = DashboardLoginLimiter()
+    register_limiter = DashboardLoginLimiter(maximum_attempts=5, window_seconds=3600)
+    registration_enabled = getattr(settings, "registration_enabled", True)
 
     async def authenticate(request: Request) -> Session:
         token = request.cookies.get(SESSION_COOKIE)
@@ -153,7 +186,7 @@ def create_dashboard_app(
 
     @app.get("/login", response_class=HTMLResponse)
     async def login_form() -> HTMLResponse:
-        return _login_page()
+        return _login_page(registration=registration_enabled)
 
     @app.post("/login")
     async def login(request: Request) -> Response:
@@ -171,10 +204,13 @@ def create_dashboard_app(
         )
         if user is None:
             login_limiter.record_failure(client)
-            response = _login_page("Invalid username or password.")
+            response = _login_page("Invalid username or password.", registration_enabled)
             response.status_code = status.HTTP_401_UNAUTHORIZED
             return response
         login_limiter.clear(client)
+        return await start_session(user)
+
+    async def start_session(user: User) -> RedirectResponse:
         token = await accounts.create_session(user)
         response = RedirectResponse("/dashboard", status_code=status.HTTP_303_SEE_OTHER)
         response.set_cookie(
@@ -187,6 +223,44 @@ def create_dashboard_app(
             samesite="lax",
         )
         return response
+
+    @app.get("/register", response_class=HTMLResponse)
+    async def register_form() -> Response:
+        if not registration_enabled:
+            raise HTTPException(status_code=404, detail="Registration is disabled")
+        return _register_page()
+
+    @app.post("/register")
+    async def register(request: Request) -> Response:
+        if not registration_enabled:
+            raise HTTPException(status_code=404, detail="Registration is disabled")
+        require_same_origin(request)
+        client = request.client.host if request.client else "unknown"
+        if register_limiter.is_limited(client):
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Too many registrations from this address; try again later",
+                headers={"Retry-After": "3600"},
+            )
+        form = await parse_form(request)
+        password = form.get("password", "")[:256]
+        error = ""
+        if password != form.get("confirm", "")[:256]:
+            error = "Passwords do not match."
+        else:
+            try:
+                # Self-registered accounts are always plain users with no servers.
+                user = await accounts.create_user(
+                    form.get("username", "")[:64], password, role="user"
+                )
+            except ValueError as problem:
+                error = str(problem)
+        register_limiter.record_failure(client)
+        if error:
+            response = _register_page(error)
+            response.status_code = status.HTTP_400_BAD_REQUEST
+            return response
+        return await start_session(user)
 
     @app.post("/logout")
     async def logout(
@@ -202,6 +276,75 @@ def create_dashboard_app(
             SESSION_COOKIE, path="/", secure=True, httponly=True, samesite="lax"
         )
         return response
+
+    def require_admin(session: Session) -> None:
+        if not session.user.is_admin:
+            raise HTTPException(status_code=403, detail="Admin access required")
+
+    @app.get("/admin/users", response_class=HTMLResponse)
+    async def admin_users(session: Session = Depends(authenticate)) -> HTMLResponse:
+        require_admin(session)
+        names = {item.id: item.name for item in bot.guilds}
+        rows = ""
+        for user in await accounts.list_users():
+            granted = "".join(
+                "<form method='post' action='/admin/users/access' style='display:inline'>"
+                "{csrf}<input type='hidden' name='user_id' value='{uid}'>"
+                "<input type='hidden' name='guild_id' value='{gid}'>"
+                "<input type='hidden' name='action' value='revoke'>"
+                "{name} <button>remove</button></form> ".format(
+                    csrf=csrf_field(session), uid=user["id"], gid=gid,
+                    name=_escape(names.get(gid, gid)),
+                )
+                for gid in user["guild_ids"]
+            )
+            options = "".join(
+                f"<option value='{item.id}'>{_escape(item.name)}</option>"
+                for item in bot.guilds
+                if item.id not in user["guild_ids"]
+            )
+            add = (
+                "<form method='post' action='/admin/users/access' style='display:inline'>"
+                "{csrf}<input type='hidden' name='user_id' value='{uid}'>"
+                "<input type='hidden' name='action' value='grant'>"
+                "<select name='guild_id'>{options}</select> <button>grant</button></form>"
+            ).format(csrf=csrf_field(session), uid=user["id"], options=options) if options else ""
+            rows += (
+                "<tr><td>{name}</td><td>{role}</td><td>{granted}{add}</td></tr>"
+            ).format(
+                name=_escape(user["username"]),
+                role=_escape(user["role"]),
+                granted="all servers" if user["role"] == "admin" else (granted or "none "),
+                add="" if user["role"] == "admin" else add,
+            )
+        return HTMLResponse(
+            "<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='color-scheme' "
+            "content='dark'><title>Users · Sentinel</title><style>body{background:#090d15;color:#e9eef7;"
+            "font:14px system-ui;margin:40px}td,th{padding:10px 14px;border-bottom:1px solid #222e3d;"
+            "text-align:left}a{color:#65e6b1}select,button{font:inherit}</style></head><body>"
+            "<p><a href='/dashboard'>&larr; Dashboard</a></p><h1>Users</h1><table><tr><th>User</th>"
+            "<th>Role</th><th>Servers</th></tr>" + rows + "</table></body></html>",
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.post("/admin/users/access")
+    async def admin_access(
+        request: Request, session: Session = Depends(authenticate)
+    ) -> RedirectResponse:
+        require_admin(session)
+        require_same_origin(request)
+        form = await parse_form(request)
+        require_csrf(session, form)
+        try:
+            user_id, guild_id = int(form["user_id"]), int(form["guild_id"])
+        except (KeyError, ValueError) as error:
+            raise HTTPException(status_code=400, detail="Invalid request") from error
+        if form.get("action") not in {"grant", "revoke"}:
+            raise HTTPException(status_code=400, detail="Invalid action")
+        if form["action"] == "grant":
+            get_guild(guild_id, session)
+        await accounts.set_guild_access(user_id, guild_id, form["action"] == "grant")
+        return RedirectResponse("/admin/users", status_code=status.HTTP_303_SEE_OTHER)
 
     @app.get("/", response_class=HTMLResponse)
     async def website() -> HTMLResponse:
@@ -388,10 +531,15 @@ rel="noopener noreferrer">Join the Discord</a></div></section>
                 roles=len(selected.roles),
             )
         else:
+            hint = (
+                "Choose a connected Discord server to manage its Sentinel protections and "
+                "log destinations."
+                if guilds
+                else "No servers are assigned to your account yet. Ask a Sentinel admin to grant you access."
+            )
             protection_cards = (
                 "<div class='empty-state'><div class='empty-mark'>S</div><h2>Select a server</h2>"
-                "<p>Choose a connected Discord server to manage its Sentinel protections and "
-                "log destinations.</p></div>"
+                f"<p>{hint}</p></div>"
             )
 
         incident_panel = (
@@ -487,7 +635,7 @@ target="_blank" rel="noopener noreferrer">Join the community ↗</a><br>Sentinel
         body = body.replace(
             "@@system_placeholder@@",
             """<div class="topline"><div class="crumb">Control center <span> / </span><b>@@title@@</b></div>
-<div class="operator"><i></i>@@username@@ ·
+<div class="operator"><i></i>@@username@@ · @@admin_link@@
 <form method="post" action="/logout" style="display:inline">@@csrf@@<button type="submit"
 style="background:none;border:0;color:inherit;cursor:pointer;font:inherit;text-decoration:underline">Sign out</button></form></div></div>@@notice@@
 <div class="hero"><div><span class="eyebrow">SERVER OVERVIEW</span><h1>@@title@@</h1>
@@ -503,6 +651,7 @@ private and serve the panel over HTTPS when accessed remotely. Host status: conn
         )
         replacements = {
             "username": _escape(session.user.username),
+            "admin_link": '<a href="/admin/users">Manage users</a> · ' if session.user.is_admin else "",
             "csrf": csrf_field(session),
             "server_rows": server_rows,
             "title": title,

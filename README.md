@@ -214,7 +214,9 @@ Accounts are stored in PostgreSQL (`DATABASE_URL`) with scrypt password
 hashes; raw passwords are never stored. Schema migrations in `migrations/` are
 applied automatically at startup. Roles: `admin` can manage every server; `user`
 can manage only the servers granted to them. On first start, if no users exist,
-an admin is created from `DASHBOARD_USERNAME`/`DASHBOARD_PASSWORD`. Manage accounts with:
+an admin is created from `DASHBOARD_USERNAME`/`DASHBOARD_PASSWORD`. Anyone can create an account at `/register`; self-registered accounts are
+plain users with no servers until an admin grants them in `/admin/users`.
+You can also manage accounts with:
 
     python main.py --create-user alice --grant-guild 123456789012345678
     python main.py --create-user root --admin

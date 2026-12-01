@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import hashlib
 import secrets
 from dataclasses import dataclass
@@ -13,6 +14,11 @@ from sentinel.accounts.passwords import DUMMY_HASH, hash_password, verify_passwo
 
 SESSION_TTL = timedelta(hours=12)
 MIN_PASSWORD_LENGTH = 12
+USERNAME_PATTERN = re.compile(r"[A-Za-z0-9_.-]{3,64}")
+
+
+class UsernameTaken(ValueError):
+    pass
 
 
 @dataclass(frozen=True)
@@ -67,19 +73,24 @@ class AccountStore:
         username = username.strip()
         if role not in {"admin", "user"}:
             raise ValueError("role must be 'admin' or 'user'")
-        if not username:
-            raise ValueError("username is required")
+        if not USERNAME_PATTERN.fullmatch(username):
+            raise ValueError(
+                "username must be 3-64 characters: letters, digits, '.', '_' or '-'"
+            )
         if len(password) < MIN_PASSWORD_LENGTH:
             raise ValueError(f"password must be at least {MIN_PASSWORD_LENGTH} characters")
         password_hash = await asyncio.to_thread(hash_password, password)
         async with self.pool.acquire() as connection, connection.transaction():
-            row = await connection.fetchrow(
-                "INSERT INTO users (username, password_hash, role) VALUES ($1, $2, $3) "
-                "RETURNING id, username, role",
-                username,
-                password_hash,
-                role,
-            )
+            try:
+                row = await connection.fetchrow(
+                    "INSERT INTO users (username, password_hash, role) "
+                    "VALUES ($1, $2, $3) RETURNING id, username, role",
+                    username,
+                    password_hash,
+                    role,
+                )
+            except asyncpg.UniqueViolationError as error:
+                raise UsernameTaken("That username is already taken") from error
             for guild_id in guild_ids:
                 await connection.execute(
                     "INSERT INTO user_guild_access (user_id, guild_id) VALUES ($1, $2) "
@@ -159,3 +170,28 @@ class AccountStore:
         await self.pool.execute(
             "DELETE FROM sessions WHERE token_hash = $1", _hash_token(token)
         )
+
+    async def list_users(self) -> list[dict]:
+        rows = await self.pool.fetch(
+            "SELECT u.id, u.username, u.role, u.is_active, "
+            "COALESCE(array_agg(g.guild_id ORDER BY g.guild_id) "
+            "FILTER (WHERE g.guild_id IS NOT NULL), '{}') AS guild_ids "
+            "FROM users u LEFT JOIN user_guild_access g ON g.user_id = u.id "
+            "GROUP BY u.id ORDER BY lower(u.username)"
+        )
+        return [dict(row) for row in rows]
+
+    async def set_guild_access(self, user_id: int, guild_id: int, allowed: bool) -> None:
+        if allowed:
+            await self.pool.execute(
+                "INSERT INTO user_guild_access (user_id, guild_id) VALUES ($1, $2) "
+                "ON CONFLICT DO NOTHING",
+                user_id,
+                guild_id,
+            )
+        else:
+            await self.pool.execute(
+                "DELETE FROM user_guild_access WHERE user_id = $1 AND guild_id = $2",
+                user_id,
+                guild_id,
+            )
