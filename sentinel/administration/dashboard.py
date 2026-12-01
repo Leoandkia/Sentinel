@@ -17,9 +17,9 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from config import Settings
 from sentinel.accounts import discord_oauth
 from sentinel.accounts.store import SESSION_TTL, AccountStore, Session, User
+from sentinel.administration import pages
 from sentinel.database.manager import Database
 from sentinel.logging.categories import LOG_CATEGORIES
-from sentinel.monitoring.server import guild_snapshot
 from sentinel.monitoring.system import system_snapshot
 from sentinel.security.auth import DashboardLoginLimiter
 
@@ -58,6 +58,14 @@ class DashboardBot(Protocol):
 
 def _escape(value: object) -> str:
     return html.escape(str(value), quote=True)
+
+
+def _icon_url(guild: object) -> str | None:
+    icon = getattr(guild, "icon", None)
+    try:
+        return str(icon.replace(size=128, format="png").url) if icon else None
+    except Exception:
+        return None
 
 
 def _channel_options(
@@ -507,249 +515,68 @@ rel="noopener noreferrer">Join the Discord</a></div></section>
         saved: str | None = Query(default=None),
     ) -> HTMLResponse:
         guilds = visible_guilds(session)
-        selected = get_guild(guild_id, session) if guild_id is not None else None
-        server_rows = "".join(
-            "<a class='server-link' href='/dashboard?guild_id={guild_id}'>"
-            "<span class='server-icon'>{initial}</span>"
-            "<span>{name}<small>{members} members</small></span></a>".format(
-                guild_id=row["guild_id"],
-                initial=_escape(str(row["name"])[:1].upper()),
-                name=_escape(row["name"]),
-                members=row["member_count"],
+        page = pages.Page(
+            username=session.user.username,
+            csrf=session.csrf_token,
+            is_admin=session.user.is_admin,
+            system=system_snapshot(),
+            connected=len(guilds),
+        )
+        headers = {"Cache-Control": "no-store"}
+        if guild_id is None:
+            servers = [
+                pages.ServerCard(
+                    guild.id,
+                    str(guild.name),
+                    guild.member_count or 0,
+                    _icon_url(guild),
+                )
+                for guild in guilds
+            ]
+            return HTMLResponse(
+                pages.shell(
+                    page,
+                    "Servers",
+                    pages.picker(page, servers, session.guild_ids is not None),
+                    "servers",
+                    pages.SEARCH_JS,
+                ),
+                headers=headers,
             )
-            for row in (guild_snapshot(guild) for guild in guilds)
-        )
-        system = system_snapshot()
-        title = _escape(selected.name) if selected else "Your servers"
-        notice = (
-            '<div class="notice">Changes saved and applied.</div>'
-            if saved == "1"
-            else ""
-        )
-        protection_cards = ""
-        routing_form = ""
-        incident_rows = ""
-        guild_summary = ""
 
-        if selected is not None:
-            for feature, (label, description) in _PROTECTION_LABELS.items():
-                enabled = await bot.protection_enabled(selected.id, feature)
-                state = "On" if enabled else "Off"
-                protection_cards += (
-                    '<article class="control-card"><div><h3>{label}</h3>'
-                    '<p>{description}</p></div><form method="post" '
-                    'action="/settings/protection">{csrf}<input type="hidden" name="guild_id" '
-                    'value="{guild_id}"><input type="hidden" name="feature" '
-                    'value="{feature}"><input type="hidden" name="enabled" '
-                    'value="{next_value}"><button class="toggle {state_class}" '
-                    'type="submit" aria-label="Turn {label} {next_state}">'
-                    '<span></span>{state}</button></form></article>'.format(
-                        csrf=csrf_field(session),
-                        label=_escape(label),
-                        description=_escape(description),
-                        guild_id=selected.id,
-                        feature=feature,
-                        next_value="false" if enabled else "true",
-                        state_class="enabled" if enabled else "disabled",
-                        next_state="off" if enabled else "on",
-                        state=state,
-                    )
-                )
-
-            alert_channel_id = await database.get_alert_channel(selected.id)
-            default_log_id = await database.get_log_channel(selected.id)
-            category_channels = await database.get_category_log_channels(selected.id)
-            alert_options = _channel_options(selected, alert_channel_id)
-            default_options = _channel_options(selected, default_log_id)
-            category_inputs = "".join(
-                "<label>{label}<select name='category_{category}'>{options}</select></label>".format(
-                    label=_escape(label),
-                    category=category,
-                    options=_channel_options(
-                        selected, category_channels.get(category)
-                    ),
-                )
+        selected = get_guild(guild_id, session)
+        protections = [
+            pages.Protection(
+                feature, label, description, await bot.protection_enabled(selected.id, feature)
+            )
+            for feature, (label, description) in _PROTECTION_LABELS.items()
+        ]
+        category_channels = await database.get_category_log_channels(selected.id)
+        data = pages.DetailData(
+            guild_id=selected.id,
+            name=str(selected.name),
+            icon_url=_icon_url(selected),
+            members=selected.member_count or 0,
+            channels=len(selected.channels),
+            roles=len(selected.roles),
+            protections=protections,
+            alert_options=_channel_options(
+                selected, await database.get_alert_channel(selected.id)
+            ),
+            default_options=_channel_options(
+                selected, await database.get_log_channel(selected.id)
+            ),
+            categories=[
+                (category, label, _channel_options(selected, category_channels.get(category)))
                 for category, label in LOG_CATEGORIES
-            )
-            routing_form = (
-                '<section class="panel"><div class="section-heading"><div>'
-                '<span class="eyebrow">DESTINATIONS</span><h2>Logs & alerts</h2>'
-                '</div></div><form method="post" action="/settings/channels" '
-                'class="routing-form">{csrf}<input type="hidden" name="guild_id" '
-                'value="{guild_id}"><div class="routing-grid">'
-                '<label>Security alert channel<select name="alert_channel_id">'
-                '{alert_options}</select></label><label>Default log channel'
-                '<select name="log_channel_id">{default_options}</select></label>'
-                '{category_inputs}</div><button class="primary" type="submit">'
-                'Save destinations</button></form></section>'.format(
-                    csrf=csrf_field(session),
-                    guild_id=selected.id,
-                    alert_options=alert_options,
-                    default_options=default_options,
-                    category_inputs=category_inputs,
-                )
-            )
-            incidents = await database.recent_incidents(selected.id, 20)
-            incident_rows = "".join(
-                "<tr><td>{time}</td><td><span class='severity {severity_class}'>"
-                "{severity}</span></td><td>{title}</td><td>{details}</td></tr>".format(
-                    time=_escape(item["created_at"]),
-                    severity_class=_escape(item["severity"]).lower(),
-                    severity=_escape(item["severity"]),
-                    title=_escape(item["title"]),
-                    details=_escape(item["details"]),
-                )
-                for item in incidents
-            )
-            if not incident_rows:
-                incident_rows = "<tr><td class='empty' colspan='4'>No incidents recorded for this server.</td></tr>"
-            guild_summary = (
-                "<div class='stats'><div class='stat'><span>MEMBERS</span><strong>{members}</strong>"
-                "</div><div class='stat'><span>CHANNELS</span><strong>{channels}</strong>"
-                "</div><div class='stat'><span>ROLES</span><strong>{roles}</strong></div></div>"
-            ).format(
-                members=selected.member_count or 0,
-                channels=len(selected.channels),
-                roles=len(selected.roles),
-            )
-        else:
-            hint = (
-                "Choose a connected Discord server to manage its Sentinel protections and "
-                "log destinations."
-                if guilds
-                else "No servers are assigned to your account yet. Ask a Sentinel admin to grant you access."
-            )
-            protection_cards = (
-                "<div class='empty-state'><div class='empty-mark'>S</div><h2>Select a server</h2>"
-                f"<p>{hint}</p></div>"
-            )
-
-        incident_panel = (
-            "<section class='panel'><div class='section-heading'><div>"
-            "<span class='eyebrow'>SECURITY ACTIVITY</span><h2>Recent incidents</h2>"
-            "</div><span class='live-label'><i></i> LIVE</span></div>"
-            "<div class='table-wrap'><table><thead><tr><th>TIME (UTC)</th><th>LEVEL</th>"
-            "<th>INCIDENT</th><th>DETAILS</th></tr></thead><tbody>{rows}</tbody></table>"
-            "</div></section>".format(
-                rows=incident_rows
-                or "<tr><td class='empty' colspan='4'>Select a server to view incidents.</td></tr>"
-            )
+            ],
+            incidents=await database.recent_incidents(selected.id, 20),
+            saved=saved == "1",
         )
-        body = """<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport"
-content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark">
-<title>Sentinel · Security control center</title>
-<style>
-:root{color-scheme:dark;--bg:#090d15;--surface:#101722;--surface2:#151e2b;--border:#222e3d;
---text:#e9eef7;--muted:#8793a6;--accent:#65e6b1;--blue:#6ea8fe;--red:#ff6b78}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px
-Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}a{color:inherit;text-decoration:none}
-.layout{min-height:100vh;display:grid;grid-template-columns:252px 1fr}.sidebar{padding:24px 16px;
-border-right:1px solid var(--border);background:#0c121c}.brand{display:flex;align-items:center;
-gap:12px;padding:3px 8px 26px}.brand-mark{width:37px;height:37px;border-radius:12px;
-display:grid;place-items:center;background:linear-gradient(145deg,#65e6b1,#438bff);color:#07120f;
-font-size:20px;font-weight:900}.brand strong{display:block;font-size:16px;letter-spacing:.3px}
-.brand small,.server-link small{display:block;color:var(--muted);font-size:11px;margin-top:3px}
-.eyebrow{font-size:10px;font-weight:750;letter-spacing:1.6px;color:#8291a7}.sidebar-label{padding:10px 9px;
-margin:7px 0;color:#77869b;font-size:10px;letter-spacing:1.3px;font-weight:700}
-.server-link{display:flex;align-items:center;gap:11px;padding:10px;border-radius:10px;margin:2px 0;
-color:#dfe7f3}.server-link:hover{background:#172231}.server-icon{flex:0 0 34px;height:34px;
-display:grid;place-items:center;border-radius:10px;background:#1a2938;color:var(--accent);font-weight:750}
-.side-bottom{margin-top:30px;padding:15px 10px;border-top:1px solid var(--border);color:var(--muted);
-font-size:12px;line-height:1.6}.community{color:var(--accent);font-weight:650}
-main{min-width:0;padding:34px clamp(18px,4vw,58px) 55px;max-width:1500px;width:100%;margin:auto}
-.topline{display:flex;justify-content:space-between;align-items:center;gap:20px;margin-bottom:32px}
-.crumb{color:var(--muted);font-size:12px}.crumb b{color:#dbe5f2;font-weight:600}
-.operator{border:1px solid var(--border);border-radius:999px;padding:8px 12px;color:#afbbcc;font-size:12px}
-.operator i,.live-label i{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--accent);
-margin-right:7px;box-shadow:0 0 12px #65e6b177}.hero{display:flex;justify-content:space-between;
-align-items:flex-end;gap:18px;margin-bottom:24px}.hero h1{font-size:clamp(25px,3vw,34px);letter-spacing:-.8px;
-margin:7px 0}.hero p,.control-card p{color:var(--muted);margin:7px 0 0;line-height:1.5}
-.stats{display:flex;gap:10px}.stat{padding:12px 16px;border:1px solid var(--border);border-radius:11px;
-background:var(--surface);min-width:90px}.stat span{font-size:9px;color:var(--muted);letter-spacing:1px}
-.stat strong{display:block;font-size:18px;margin-top:5px}.system-row{display:flex;flex-wrap:wrap;gap:9px;
-margin:0 0 24px}.system-chip{padding:9px 12px;border:1px solid var(--border);background:var(--surface);
-border-radius:9px;color:#aab7ca;font-size:12px}.system-chip b{color:#eef3fa;margin-left:4px}
-.panel{border:1px solid var(--border);background:var(--surface);border-radius:14px;margin:18px 0;
-overflow:hidden}.section-heading{display:flex;align-items:center;justify-content:space-between;padding:19px 21px;
-border-bottom:1px solid var(--border)}h2{font-size:17px;margin:5px 0 0}.live-label{font-size:10px;
-color:var(--accent);font-weight:750;letter-spacing:1px}.protection-grid{display:grid;
-grid-template-columns:repeat(2,minmax(0,1fr));gap:11px}.control-card{border:1px solid var(--border);
-background:var(--surface);border-radius:12px;padding:17px;display:flex;align-items:center;
-justify-content:space-between;gap:15px;min-height:105px}.control-card h3{margin:0;font-size:14px}
-.control-card p{font-size:12px;max-width:350px}.toggle{border:1px solid var(--border);border-radius:999px;
-padding:7px 11px;background:#1c2633;color:#98a6b8;min-width:80px;cursor:pointer;font:650 12px system-ui}
-.toggle span{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:6px;background:#748094}
-.toggle.enabled{color:var(--accent);border-color:#2b574b;background:#12271f}
-.toggle.enabled span{background:var(--accent);box-shadow:0 0 8px #65e6b177}
-.toggle:hover,.primary:hover{filter:brightness(1.12)}.routing-form{padding:19px 21px}
-.routing-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:15px}
-label{display:flex;flex-direction:column;gap:7px;color:#aab6c8;font-size:12px}
-select{width:100%;background:#0c131d;color:#e5edf8;border:1px solid var(--border);border-radius:8px;
-padding:10px;font:inherit}.primary{margin-top:18px;background:var(--accent);border:0;border-radius:8px;
-padding:10px 14px;color:#08140f;font-weight:750;cursor:pointer}
-.table-wrap{overflow:auto}table{border-collapse:collapse;width:100%;font-size:12px}th,td{text-align:left;
-padding:13px 15px;border-bottom:1px solid var(--border);vertical-align:top}th{font-size:9px;
-letter-spacing:1px;color:#8390a3;font-weight:750}td{color:#bec9d8;line-height:1.5}
-.severity{display:inline-block;padding:3px 7px;border-radius:20px;background:#1a2937;color:#9eb8d9;
-font-size:10px;text-transform:uppercase}.severity.high,.severity.critical{background:#351e28;color:#ff8792}
-.empty{padding:25px;text-align:center;color:var(--muted)}.notice{margin:0 0 20px;padding:12px 14px;
-border:1px solid #285345;background:#12251f;border-radius:9px;color:var(--accent)}
-.empty-state{min-height:250px;display:grid;align-content:center;justify-items:center;text-align:center;
-padding:28px;color:var(--muted)}.empty-state h2{color:var(--text)}.empty-state p{max-width:440px;line-height:1.6}
-.empty-mark{height:48px;width:48px;border-radius:15px;display:grid;place-items:center;
-background:#14251f;color:var(--accent);font-size:22px;font-weight:800}
-.footer{margin-top:26px;color:#78869a;font-size:11px;line-height:1.6}
-@media(max-width:850px){.layout{grid-template-columns:1fr}.sidebar{border-right:0;border-bottom:1px solid var(--border);
-padding:12px 16px}.brand{padding-bottom:10px}.sidebar-label,.side-bottom{display:none}.server-list{display:flex;
-gap:5px;overflow:auto}.server-link{flex:0 0 auto;padding:7px}.server-link small{display:none}.server-icon{
-flex-basis:30px;height:30px}.topline{margin:16px 0 25px}.hero{align-items:flex-start;flex-direction:column}}
-@media(max-width:600px){main{padding-top:15px}.protection-grid,.routing-grid{grid-template-columns:1fr}
-.control-card{padding:14px}.stats{width:100%}.stat{flex:1;min-width:0;padding:10px}.section-heading{padding:16px}
-.routing-form{padding:16px}.operator{font-size:10px}.system-row{gap:6px}.system-chip{font-size:11px}}
-</style></head>
-<body><div class="layout"><aside class="sidebar"><a class="brand" href="/">
-<span class="brand-mark">S</span><span><strong>SENTINEL</strong><small>Security control center</small></span>
-</a><div class="sidebar-label">CONNECTED SERVERS</div><nav class="server-list">@@server_rows@@</nav>
-<div class="side-bottom"><a class="community" href="https://discord.gg/wT2kntxzqs"
-target="_blank" rel="noopener noreferrer">Join the community ↗</a><br>Sentinel free control panel</div>
-@@system_placeholder@@</main></div></body></html>"""
-        body = body.replace(
-            "@@system_placeholder@@",
-            """<div class="topline"><div class="crumb">Control center <span> / </span><b>@@title@@</b></div>
-<div class="operator"><i></i>@@username@@ · @@admin_link@@
-<form method="post" action="/logout" style="display:inline">@@csrf@@<button type="submit"
-style="background:none;border:0;color:inherit;cursor:pointer;font:inherit;text-decoration:underline">Sign out</button></form></div></div>@@notice@@
-<div class="hero"><div><span class="eyebrow">SERVER OVERVIEW</span><h1>@@title@@</h1>
-<p>Monitor activity and configure Sentinel protections for this server.</p></div>@@guild_summary@@</div>
-<div class="system-row"><div class="system-chip">Host CPU <b>@@cpu@@%</b></div>
-<div class="system-chip">Memory <b>@@memory@@%</b></div><div class="system-chip">Disk <b>@@disk@@%</b></div></div>
-<section><div class="section-heading" style="padding-left:0;padding-right:0;border:0">
-<div><span class="eyebrow">PROTECTION CONTROLS</span><h2>Automatic systems</h2></div>
-<span class="live-label"><i></i> LIVE SETTINGS</span></div><div class="protection-grid">@@protection_cards@@</div>
-</section>@@routing_form@@@@incident_panel@@<p class="footer">Changes apply to this server and are saved persistently.
-Protection actions follow Sentinel's configured policy and Discord permissions. Keep dashboard credentials
-private and serve the panel over HTTPS when accessed remotely. Host status: connected to @@connected@@ server(s).</p>""",
+        return HTMLResponse(
+            pages.shell(page, data.name, pages.detail(page, data), "servers"),
+            headers=headers,
         )
-        replacements = {
-            "username": _escape(session.user.username),
-            "admin_link": '<a href="/admin/users">Manage users</a> · ' if session.user.is_admin else "",
-            "csrf": csrf_field(session),
-            "server_rows": server_rows,
-            "title": title,
-            "notice": notice,
-            "guild_summary": guild_summary,
-            "cpu": str(system["cpu_percent"]),
-            "memory": str(system["memory_percent"]),
-            "disk": str(system["disk_percent"]),
-            "protection_cards": protection_cards,
-            "routing_form": routing_form,
-            "incident_panel": incident_panel,
-            "connected": str(len(guilds)),
-        }
-        for key, value in replacements.items():
-            body = body.replace(f"@@{key}@@", value)
-        return HTMLResponse(body)
 
     @app.post("/settings/protection")
     async def update_protection(
