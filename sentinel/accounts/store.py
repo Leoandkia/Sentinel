@@ -1,0 +1,161 @@
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import secrets
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+
+import asyncpg
+
+from sentinel.accounts.migrate import run_migrations
+from sentinel.accounts.passwords import DUMMY_HASH, hash_password, verify_password
+
+SESSION_TTL = timedelta(hours=12)
+MIN_PASSWORD_LENGTH = 12
+
+
+@dataclass(frozen=True)
+class User:
+    id: int
+    username: str
+    role: str
+
+    @property
+    def is_admin(self) -> bool:
+        return self.role == "admin"
+
+
+@dataclass(frozen=True)
+class Session:
+    user: User
+    csrf_token: str
+    # None means every server (admins); otherwise only these guild ids.
+    guild_ids: frozenset[int] | None
+
+    def can_access(self, guild_id: int) -> bool:
+        return self.guild_ids is None or guild_id in self.guild_ids
+
+
+def _hash_token(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+class AccountStore:
+    def __init__(self, pool: asyncpg.Pool) -> None:
+        self.pool = pool
+
+    @classmethod
+    async def connect(cls, database_url: str) -> "AccountStore":
+        pool = await asyncpg.create_pool(database_url, min_size=1, max_size=5)
+        await run_migrations(pool)
+        return cls(pool)
+
+    async def close(self) -> None:
+        await self.pool.close()
+
+    async def user_count(self) -> int:
+        return await self.pool.fetchval("SELECT count(*) FROM users")
+
+    async def create_user(
+        self,
+        username: str,
+        password: str,
+        role: str = "user",
+        guild_ids: tuple[int, ...] = (),
+    ) -> User:
+        username = username.strip()
+        if role not in {"admin", "user"}:
+            raise ValueError("role must be 'admin' or 'user'")
+        if not username:
+            raise ValueError("username is required")
+        if len(password) < MIN_PASSWORD_LENGTH:
+            raise ValueError(f"password must be at least {MIN_PASSWORD_LENGTH} characters")
+        password_hash = await asyncio.to_thread(hash_password, password)
+        async with self.pool.acquire() as connection, connection.transaction():
+            row = await connection.fetchrow(
+                "INSERT INTO users (username, password_hash, role) VALUES ($1, $2, $3) "
+                "RETURNING id, username, role",
+                username,
+                password_hash,
+                role,
+            )
+            for guild_id in guild_ids:
+                await connection.execute(
+                    "INSERT INTO user_guild_access (user_id, guild_id) VALUES ($1, $2) "
+                    "ON CONFLICT DO NOTHING",
+                    row["id"],
+                    guild_id,
+                )
+        return User(row["id"], row["username"], row["role"])
+
+    async def grant_guild(self, username: str, guild_id: int) -> bool:
+        result = await self.pool.execute(
+            "INSERT INTO user_guild_access (user_id, guild_id) "
+            "SELECT id, $2 FROM users WHERE lower(username) = lower($1) "
+            "ON CONFLICT DO NOTHING",
+            username,
+            guild_id,
+        )
+        return result.endswith(" 1")
+
+    async def revoke_guild(self, username: str, guild_id: int) -> None:
+        await self.pool.execute(
+            "DELETE FROM user_guild_access WHERE guild_id = $2 AND user_id = "
+            "(SELECT id FROM users WHERE lower(username) = lower($1))",
+            username,
+            guild_id,
+        )
+
+    async def authenticate(self, username: str, password: str) -> User | None:
+        row = await self.pool.fetchrow(
+            "SELECT id, username, role, password_hash, is_active FROM users "
+            "WHERE lower(username) = lower($1)",
+            username.strip(),
+        )
+        stored = row["password_hash"] if row else DUMMY_HASH
+        valid = await asyncio.to_thread(verify_password, password, stored)
+        if row is None or not valid or not row["is_active"]:
+            return None
+        await self.pool.execute(
+            "UPDATE users SET last_login_at = now() WHERE id = $1", row["id"]
+        )
+        return User(row["id"], row["username"], row["role"])
+
+    async def create_session(self, user: User) -> str:
+        token = secrets.token_urlsafe(32)
+        await self.pool.execute("DELETE FROM sessions WHERE expires_at < now()")
+        await self.pool.execute(
+            "INSERT INTO sessions (token_hash, user_id, csrf_token, expires_at) "
+            "VALUES ($1, $2, $3, $4)",
+            _hash_token(token),
+            user.id,
+            secrets.token_urlsafe(32),
+            datetime.now(timezone.utc) + SESSION_TTL,
+        )
+        return token
+
+    async def get_session(self, token: str) -> Session | None:
+        row = await self.pool.fetchrow(
+            "SELECT s.csrf_token, u.id, u.username, u.role FROM sessions s "
+            "JOIN users u ON u.id = s.user_id "
+            "WHERE s.token_hash = $1 AND s.expires_at > now() AND u.is_active",
+            _hash_token(token),
+        )
+        if row is None:
+            return None
+        user = User(row["id"], row["username"], row["role"])
+        guild_ids = None
+        if not user.is_admin:
+            guild_ids = frozenset(
+                record["guild_id"]
+                for record in await self.pool.fetch(
+                    "SELECT guild_id FROM user_guild_access WHERE user_id = $1", user.id
+                )
+            )
+        return Session(user, row["csrf_token"], guild_ids)
+
+    async def delete_session(self, token: str) -> None:
+        await self.pool.execute(
+            "DELETE FROM sessions WHERE token_hash = $1", _hash_token(token)
+        )

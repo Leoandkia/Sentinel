@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import unittest
 
-from sentinel.security.auth import DashboardLoginLimiter, verify_dashboard_credentials
+from sentinel.security.auth import DashboardLoginLimiter
 
 
 class DashboardLoginLimiterTests(unittest.TestCase):
@@ -22,14 +22,6 @@ class DashboardLoginLimiterTests(unittest.TestCase):
         limiter.clear("client")
 
         self.assertFalse(limiter.is_limited("client", now=1))
-
-
-class DashboardCredentialTests(unittest.TestCase):
-    def test_credentials_are_compared_as_a_pair(self) -> None:
-        self.assertTrue(verify_dashboard_credentials("operator", "secret", "operator", "secret"))
-        self.assertFalse(
-            verify_dashboard_credentials("operator", "wrong", "operator", "secret")
-        )
 
 
 if __name__ == "__main__":

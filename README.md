@@ -201,7 +201,7 @@ identifies problems but does not modify server or bot settings.
 
 The website's public home page is served at `/`; its **Open dashboard** button
 opens the protected `/dashboard` page. The dashboard defaults to
-`127.0.0.1:8080` and uses HTTP Basic authentication. It shows host metrics,
+`127.0.0.1:8080` and requires a login (`/login`, `/logout`). It shows host metrics,
 connected servers, and recent incidents, and lets the
 deployment operator enable or disable raid-burst alerts, anti-nuke burst
 alerts, anti-spam, and suspicious new-account timeouts for each server. It also
@@ -210,21 +210,26 @@ stored in SQLite and take effect without restarting Sentinel. A setting that
 has not been changed in the dashboard inherits its environment-configured
 default.
 
-The dashboard username and password are deployment-wide operator credentials:
-they can change settings for every server Sentinel is in. Keep them private.
-The dashboard checks same-origin form submissions; keep it bound to localhost
-unless a trusted reverse proxy provides TLS and access controls. Do not expose
-Basic authentication over plain public HTTP. Set `DASHBOARD_ENABLED=false` to
-disable it.
+Accounts are stored in PostgreSQL (`DATABASE_URL`) with scrypt password
+hashes; raw passwords are never stored. Schema migrations in `migrations/` are
+applied automatically at startup. Roles: `admin` can manage every server; `user`
+can manage only the servers granted to them. On first start, if no users exist,
+an admin is created from `DASHBOARD_USERNAME`/`DASHBOARD_PASSWORD`. Manage accounts with:
+
+    python main.py --create-user alice --grant-guild 123456789012345678
+    python main.py --create-user root --admin
+    python main.py --user alice --grant-guild 987654321098765432
+
+(set `DATABASE_URL`; the password comes from `SENTINEL_NEW_PASSWORD` or a prompt).
+Sessions use a random server-side token in an HttpOnly, Secure, SameSite=Lax
+cookie expiring after 12 hours; settings forms require a per-session CSRF token
+and a same-origin check. Serve the dashboard over HTTPS only.
 
 Store tokens and passwords outside source control, restrict access to the
 `.env`, database, and backup files, and rotate any credential that is exposed.
-The dashboard password is configured as an environment variable and is not
-stored in the database.
 When deploying to Railway, the dashboard binds to Railway's `PORT` and
 `0.0.0.0` by default if `DASHBOARD_PORT` and `DASHBOARD_HOST` are not set.
-Keep `DASHBOARD_ENABLED=false` until dashboard username and password variables
-are configured; the dashboard requires authentication.
+The dashboard requires `DATABASE_URL`; set it to `${{Postgres.DATABASE_URL}}`.
 
 ## Commands
 

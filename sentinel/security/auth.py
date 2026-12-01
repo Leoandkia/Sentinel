@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hmac
 import time
 from collections import defaultdict, deque
 
@@ -56,10 +55,3 @@ async def is_staff(member: discord.Member, settings: Settings, database: Databas
 def is_guild_admin(member: discord.Member) -> bool:
     return member.guild_permissions.administrator or member.guild_permissions.manage_guild
 
-
-def verify_dashboard_credentials(
-    username: str, password: str, expected_username: str, expected_password: str
-) -> bool:
-    return hmac.compare_digest(username, expected_username) and hmac.compare_digest(
-        password, expected_password
-    )
