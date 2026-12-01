@@ -27,3 +27,7 @@ class AntiRaidDetector:
             return False
         self._last_alert[guild_id] = current
         return True
+
+    def forget_guild(self, guild_id: int) -> None:
+        self._joins.pop(guild_id, None)
+        self._last_alert.pop(guild_id, None)

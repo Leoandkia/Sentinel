@@ -109,7 +109,10 @@ class SentinelBot(discord.Client):
             settings.spam_mass_mention_window_seconds,
         )
         self.threat_detector = ThreatDetector(settings.new_account_days)
-        self.audit_monitor = AuditMonitor(database, settings, self.anti_nuke, self.alerts)
+        self._protection_cache: dict[tuple[int, str], bool] = {}
+        self.audit_monitor = AuditMonitor(
+            database, settings, self.anti_nuke, self.alerts, self.protection_enabled
+        )
         self._background_tasks: list[asyncio.Task[None]] = []
         self.background_task_statuses: dict[str, str] = {}
         self.background_task_recoveries: dict[str, int] = {}
@@ -118,6 +121,36 @@ class SentinelBot(discord.Client):
         self._spam_action_locks: dict[tuple[int, int], asyncio.Lock] = {}
         self._spam_lock_users: dict[tuple[int, int], int] = {}
         self._register_commands()
+
+    async def protection_enabled(self, guild_id: int, feature: str) -> bool:
+        defaults = {
+            "anti_raid": True,
+            "anti_nuke": True,
+            "anti_spam": self.settings.spam_protection_enabled,
+            "suspicious_account_timeout": (
+                self.settings.suspicious_account_timeout_enabled
+            ),
+        }
+        if feature not in defaults:
+            raise ValueError(f"Unknown protection feature: {feature}")
+        key = (guild_id, feature)
+        if key not in self._protection_cache:
+            overrides = await self.database.get_protection_overrides(guild_id)
+            self._protection_cache[key] = overrides.get(feature, defaults[feature])
+        return self._protection_cache[key]
+
+    async def set_protection_enabled(
+        self, guild_id: int, feature: str, enabled: bool
+    ) -> None:
+        await self.database.set_protection_enabled(guild_id, feature, enabled)
+        self._protection_cache[(guild_id, feature)] = enabled
+        if not enabled:
+            if feature == "anti_raid":
+                self.anti_raid.forget_guild(guild_id)
+            elif feature == "anti_nuke":
+                self.anti_nuke.forget_guild(guild_id)
+            elif feature == "anti_spam":
+                self.anti_spam.forget_guild(guild_id)
 
     async def _report_bot_error(
         self,
@@ -471,18 +504,32 @@ class SentinelBot(discord.Client):
                     discord.Color.red(),
                 )
                 return
+            raid_enabled = await self.protection_enabled(
+                interaction.guild.id, "anti_raid"
+            )
+            nuke_enabled = await self.protection_enabled(
+                interaction.guild.id, "anti_nuke"
+            )
+            spam_enabled = await self.protection_enabled(
+                interaction.guild.id, "anti_spam"
+            )
+            account_timeout_enabled = await self.protection_enabled(
+                interaction.guild.id, "suspicious_account_timeout"
+            )
             await _send_embed_response(
                 interaction,
                 "Protection settings",
-                f"Raid alert: {self.settings.anti_raid_join_threshold} joins in "
+                f"Raid monitoring: {'enabled' if raid_enabled else 'disabled'}; "
+                f"{self.settings.anti_raid_join_threshold} joins in "
                 f"{self.settings.anti_raid_window_seconds}s. "
-                f"Anti-nuke alert: {self.settings.anti_nuke_action_threshold} sensitive "
+                f"Anti-nuke monitoring: {'enabled' if nuke_enabled else 'disabled'}; "
+                f"{self.settings.anti_nuke_action_threshold} sensitive "
                 f"audit actions in {self.settings.anti_nuke_window_seconds}s. "
                 f"New-account review threshold: under {self.settings.new_account_days} days. "
                 f"New human account timeout: "
-                f"{'enabled' if self.settings.suspicious_account_timeout_enabled else 'disabled'} "
+                f"{'enabled' if account_timeout_enabled else 'disabled'} "
                 f"({self.settings.suspicious_account_timeout_minutes} minutes). "
-                f"Spam protection: {'enabled' if self.settings.spam_protection_enabled else 'disabled'}; "
+                f"Spam protection: {'enabled' if spam_enabled else 'disabled'}; "
                 f"{self.settings.spam_message_threshold} messages in "
                 f"{self.settings.spam_message_window_seconds}s or "
                 f"{self.settings.spam_mention_threshold} distinct user mentions in "
@@ -1320,8 +1367,8 @@ class SentinelBot(discord.Client):
         guild = message.guild
         member = message.author
         if (
-            not self.settings.spam_protection_enabled
-            or guild is None
+            guild is None
+            or not await self.protection_enabled(guild.id, "anti_spam")
             or not isinstance(member, discord.Member)
             or message.webhook_id is not None
             or (self.user is not None and member.id == self.user.id)
@@ -1572,7 +1619,9 @@ class SentinelBot(discord.Client):
             None,
         )
         if (
-            not self.settings.suspicious_account_timeout_enabled
+            not await self.protection_enabled(
+                member.guild.id, "suspicious_account_timeout"
+            )
             or member.bot
             or account_age_reason is None
         ):
@@ -1657,8 +1706,9 @@ class SentinelBot(discord.Client):
             ),
             category="member_activity",
         )
-        join_count = self.anti_raid.record_join(member.guild.id)
-        if self.anti_raid.should_alert(member.guild.id, join_count):
+        raid_enabled = await self.protection_enabled(member.guild.id, "anti_raid")
+        join_count = self.anti_raid.record_join(member.guild.id) if raid_enabled else 0
+        if raid_enabled and self.anti_raid.should_alert(member.guild.id, join_count):
             details = (
                 f"{join_count} members joined within {self.settings.anti_raid_window_seconds} "
                 "seconds. Sentinel has not restricted or removed anyone."

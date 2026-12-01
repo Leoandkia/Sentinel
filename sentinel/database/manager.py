@@ -73,6 +73,12 @@ class Database:
                     alert_channel_id INTEGER,
                     log_channel_id INTEGER
                 );
+                CREATE TABLE IF NOT EXISTS guild_protection_settings (
+                    guild_id INTEGER NOT NULL,
+                    feature TEXT NOT NULL,
+                    enabled INTEGER NOT NULL CHECK(enabled IN (0, 1)),
+                    PRIMARY KEY (guild_id, feature)
+                );
                 CREATE TABLE IF NOT EXISTS guild_log_channels (
                     guild_id INTEGER NOT NULL,
                     category TEXT NOT NULL,
@@ -338,12 +344,41 @@ class Database:
             row = await cursor.fetchone()
             return int(row[0]) if row and row[0] is not None else None
 
-    async def set_alert_channel(self, guild_id: int, channel_id: int) -> None:
+    async def set_alert_channel(self, guild_id: int, channel_id: int | None) -> None:
         async with aiosqlite.connect(self.path) as db:
             await db.execute(
                 """INSERT INTO guild_settings (guild_id, alert_channel_id) VALUES (?, ?)
                    ON CONFLICT(guild_id) DO UPDATE SET alert_channel_id = excluded.alert_channel_id""",
                 (guild_id, channel_id),
+            )
+            await db.commit()
+
+    async def get_protection_overrides(self, guild_id: int) -> dict[str, bool]:
+        async with aiosqlite.connect(self.path) as db:
+            cursor = await db.execute(
+                """SELECT feature, enabled FROM guild_protection_settings
+                   WHERE guild_id = ?""",
+                (guild_id,),
+            )
+            return {str(row[0]): bool(row[1]) for row in await cursor.fetchall()}
+
+    async def set_protection_enabled(
+        self, guild_id: int, feature: str, enabled: bool
+    ) -> None:
+        if feature not in {
+            "anti_raid",
+            "anti_nuke",
+            "anti_spam",
+            "suspicious_account_timeout",
+        }:
+            raise ValueError(f"Unknown protection feature: {feature}")
+        async with aiosqlite.connect(self.path) as db:
+            await db.execute(
+                """INSERT INTO guild_protection_settings (guild_id, feature, enabled)
+                   VALUES (?, ?, ?)
+                   ON CONFLICT(guild_id, feature)
+                   DO UPDATE SET enabled = excluded.enabled""",
+                (guild_id, feature, int(enabled)),
             )
             await db.commit()
 
@@ -405,6 +440,39 @@ class Database:
                        DO UPDATE SET channel_id = excluded.channel_id""",
                     (guild_id, category, channel_id),
                 )
+            await db.commit()
+
+    async def set_channel_routing(
+        self,
+        guild_id: int,
+        alert_channel_id: int | None,
+        log_channel_id: int | None,
+        category_channels: dict[str, int | None],
+    ) -> None:
+        unknown_categories = set(category_channels) - set(LOG_CATEGORY_LABELS)
+        if unknown_categories:
+            raise ValueError(f"Unknown log categories: {sorted(unknown_categories)}")
+        async with aiosqlite.connect(self.path) as db:
+            await db.execute(
+                """INSERT INTO guild_settings (guild_id, alert_channel_id, log_channel_id)
+                   VALUES (?, ?, ?)
+                   ON CONFLICT(guild_id) DO UPDATE SET
+                   alert_channel_id = excluded.alert_channel_id,
+                   log_channel_id = excluded.log_channel_id""",
+                (guild_id, alert_channel_id, log_channel_id),
+            )
+            await db.execute(
+                "DELETE FROM guild_log_channels WHERE guild_id = ?", (guild_id,)
+            )
+            await db.executemany(
+                """INSERT INTO guild_log_channels (guild_id, category, channel_id)
+                   VALUES (?, ?, ?)""",
+                (
+                    (guild_id, category, channel_id)
+                    for category, channel_id in category_channels.items()
+                    if channel_id is not None
+                ),
+            )
             await db.commit()
 
     async def get_verification_config(

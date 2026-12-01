@@ -29,6 +29,29 @@ def _view_text(view: discord.ui.LayoutView) -> str:
 
 
 class SentinelBotTests(unittest.IsolatedAsyncioTestCase):
+    async def test_dashboard_protection_changes_apply_per_server_immediately(self) -> None:
+        with patch.dict(
+            os.environ,
+            {"DISCORD_TOKEN": "test-token-not-used", "DASHBOARD_ENABLED": "false"},
+            clear=True,
+        ):
+            settings = Settings.from_env()
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            database = Database(Path(temporary_directory) / "sentinel.sqlite3")
+            await database.initialize()
+            bot = SentinelBot(settings, database)
+            try:
+                self.assertTrue(await bot.protection_enabled(10, "anti_spam"))
+                await bot.set_protection_enabled(10, "anti_spam", False)
+                self.assertFalse(await bot.protection_enabled(10, "anti_spam"))
+                self.assertTrue(await bot.protection_enabled(11, "anti_spam"))
+                self.assertEqual(
+                    await database.get_protection_overrides(10),
+                    {"anti_spam": False},
+                )
+            finally:
+                await bot.close()
+
     async def test_commands_register_without_network_or_token_disclosure(self) -> None:
         with patch.dict(
             os.environ,
@@ -319,8 +342,10 @@ class SentinelBotTests(unittest.IsolatedAsyncioTestCase):
         ):
             settings = Settings.from_env()
         with tempfile.TemporaryDirectory() as temporary_directory:
+            database = Database(Path(temporary_directory) / "sentinel.sqlite3")
+            await database.initialize()
             bot = SentinelBot(
-                settings, Database(Path(temporary_directory) / "sentinel.sqlite3")
+                settings, database
             )
             try:
                 entry = SimpleNamespace(guild=SimpleNamespace(id=10))
@@ -479,8 +504,10 @@ class SentinelBotTests(unittest.IsolatedAsyncioTestCase):
         ):
             settings = Settings.from_env()
         with tempfile.TemporaryDirectory() as temporary_directory:
+            database = Database(Path(temporary_directory) / "sentinel.sqlite3")
+            await database.initialize()
             bot = SentinelBot(
-                settings, Database(Path(temporary_directory) / "sentinel.sqlite3")
+                settings, database
             )
             try:
                 member = SimpleNamespace(
@@ -529,8 +556,10 @@ class SentinelBotTests(unittest.IsolatedAsyncioTestCase):
         ):
             settings = Settings.from_env()
         with tempfile.TemporaryDirectory() as temporary_directory:
+            database = Database(Path(temporary_directory) / "sentinel.sqlite3")
+            await database.initialize()
             bot = SentinelBot(
-                settings, Database(Path(temporary_directory) / "sentinel.sqlite3")
+                settings, database
             )
             try:
                 bot_member = SimpleNamespace(

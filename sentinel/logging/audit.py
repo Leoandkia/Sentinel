@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 import discord
@@ -161,11 +162,13 @@ class AuditMonitor:
         settings: Settings,
         detector: AntiNukeDetector,
         alerts: AlertManager,
+        protection_enabled: Callable[[int, str], Awaitable[bool]],
     ) -> None:
         self.database = database
         self.settings = settings
         self.detector = detector
         self.alerts = alerts
+        self.protection_enabled = protection_enabled
         self._missing_permission_warnings: set[int] = set()
 
     async def process_gateway_entry(self, entry: discord.AuditLogEntry) -> None:
@@ -340,7 +343,10 @@ class AuditMonitor:
                     category="suspicious_activity",
                 )
 
-            count, should_alert = self.detector.record_action(guild.id, actor_id)
+            if await self.protection_enabled(guild.id, "anti_nuke"):
+                count, should_alert = self.detector.record_action(guild.id, actor_id)
+            else:
+                count, should_alert = 0, False
             if should_alert:
                 description = (
                     f"Actor `{actor_id}` performed {count} sensitive audit-log actions "

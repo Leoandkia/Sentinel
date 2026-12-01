@@ -164,6 +164,12 @@ def register_security_group(bot: SentinelBot) -> None:
         if guild is None:
             return
         counts = await bot.database.get_counts(guild.id)
+        raid_enabled = await bot.protection_enabled(guild.id, "anti_raid")
+        nuke_enabled = await bot.protection_enabled(guild.id, "anti_nuke")
+        spam_enabled = await bot.protection_enabled(guild.id, "anti_spam")
+        account_timeout_enabled = await bot.protection_enabled(
+            guild.id, "suspicious_account_timeout"
+        )
         await _respond(
             interaction,
             "Security overview",
@@ -171,14 +177,16 @@ def register_security_group(bot: SentinelBot) -> None:
             f"**Incidents:** {counts['incidents']}\n"
             f"**Audit events:** {counts['audit_events']}\n"
             f"**Activity events:** {counts['activity_events']}\n\n"
-            f"**Raid monitoring:** {bot.settings.anti_raid_join_threshold} joins / "
+            f"**Raid-burst alerts:** {'enabled' if raid_enabled else 'disabled'} · "
+            f"{bot.settings.anti_raid_join_threshold} joins / "
             f"{bot.settings.anti_raid_window_seconds}s\n"
-            f"**Anti-nuke:** {bot.settings.anti_nuke_action_threshold} sensitive actions / "
+            f"**Anti-nuke burst alerts:** {'enabled' if nuke_enabled else 'disabled'} · "
+            f"{bot.settings.anti_nuke_action_threshold} sensitive actions / "
             f"{bot.settings.anti_nuke_window_seconds}s\n"
-            f"**Anti-spam:** {'enabled' if bot.settings.spam_protection_enabled else 'disabled'}\n"
+            f"**Anti-spam:** {'enabled' if spam_enabled else 'disabled'}\n"
             f"**New human account timeout:** "
             f"{bot.settings.suspicious_account_timeout_minutes} minutes "
-            f"({'enabled' if bot.settings.suspicious_account_timeout_enabled else 'disabled'})",
+            f"({'enabled' if account_timeout_enabled else 'disabled'})",
         )
 
     @group.command(name="incidents", description="List recent security incidents")
@@ -559,9 +567,11 @@ def register_security_group(bot: SentinelBot) -> None:
         alert = await bot.database.get_alert_channel(guild.id)
         if alert is None:
             alert = bot.settings.alert_channel_id
+        enabled = await bot.protection_enabled(guild.id, "anti_raid")
         await _respond(
             interaction,
             "Anti-raid configuration",
+            f"**Enabled:** {'Yes' if enabled else 'No'}\n"
             f"**Threshold:** {bot.settings.anti_raid_join_threshold} joins\n"
             f"**Window:** {bot.settings.anti_raid_window_seconds} seconds\n"
             f"**Cooldown:** {bot.settings.anti_raid_window_seconds} seconds\n"
@@ -580,9 +590,11 @@ def register_security_group(bot: SentinelBot) -> None:
         if channel is None:
             channel = bot.settings.alert_channel_id
         actions = ", ".join(sorted(SENSITIVE_ACTIONS))
+        enabled = await bot.protection_enabled(guild.id, "anti_nuke")
         await _respond(
             interaction,
             "Anti-nuke configuration",
+            f"**Enabled:** {'Yes' if enabled else 'No'}\n"
             f"**Threshold:** {bot.settings.anti_nuke_action_threshold} sensitive actions\n"
             f"**Detection window:** {bot.settings.anti_nuke_window_seconds} seconds\n"
             f"**Audit fallback poll:** every {bot.settings.audit_poll_seconds} seconds\n"
@@ -601,10 +613,11 @@ def register_security_group(bot: SentinelBot) -> None:
             channel = await bot.database.get_alert_channel(guild.id)
         if channel is None:
             channel = bot.settings.alert_channel_id
+        enabled = await bot.protection_enabled(guild.id, "anti_spam")
         await _respond(
             interaction,
             "Anti-spam configuration",
-            f"**Enabled:** {'Yes' if bot.settings.spam_protection_enabled else 'No'}\n"
+            f"**Enabled:** {'Yes' if enabled else 'No'}\n"
             f"**Rapid messages:** {bot.settings.spam_message_threshold} in "
             f"{bot.settings.spam_message_window_seconds}s\n"
             f"**Distinct mentions:** {bot.settings.spam_mention_threshold} in "
@@ -830,25 +843,35 @@ def register_security_group(bot: SentinelBot) -> None:
                 + ("" if alert_can_send else " (unavailable or missing channel permissions)")
             )
 
+        spam_enabled = await bot.protection_enabled(guild.id, "anti_spam")
+        raid_enabled = await bot.protection_enabled(guild.id, "anti_raid")
+        nuke_enabled = await bot.protection_enabled(guild.id, "anti_nuke")
+        account_timeout_enabled = await bot.protection_enabled(
+            guild.id, "suspicious_account_timeout"
+        )
         lines.append(
-            f"{'✅' if bot.settings.spam_protection_enabled else 'ℹ️'} "
+            f"{'✅' if spam_enabled else 'ℹ️'} "
             f"**Anti-spam:** "
-            f"{'Enabled' if bot.settings.spam_protection_enabled else 'Disabled'} · "
+            f"{'Enabled' if spam_enabled else 'Disabled'} · "
             f"{bot.settings.spam_message_threshold} messages / "
             f"{bot.settings.spam_message_window_seconds}s · "
             f"{bot.settings.spam_mention_threshold} mentions / "
             f"{bot.settings.spam_mention_window_seconds}s"
         )
         lines.append(
-            f"ℹ️ **Anti-raid:** {bot.settings.anti_raid_join_threshold} joins / "
-            f"{bot.settings.anti_raid_window_seconds}s · **Anti-nuke:** "
+            f"{'✅' if raid_enabled else 'ℹ️'} **Raid-burst alerts:** "
+            f"{'Enabled' if raid_enabled else 'Disabled'} · "
+            f"{bot.settings.anti_raid_join_threshold} joins / "
+            f"{bot.settings.anti_raid_window_seconds}s · "
+            f"{'✅' if nuke_enabled else 'ℹ️'} **Anti-nuke burst alerts:** "
+            f"{'Enabled' if nuke_enabled else 'Disabled'} · "
             f"{bot.settings.anti_nuke_action_threshold} actions / "
             f"{bot.settings.anti_nuke_window_seconds}s"
         )
         lines.append(
-            f"{'✅' if bot.settings.suspicious_account_timeout_enabled else 'ℹ️'} "
+            f"{'✅' if account_timeout_enabled else 'ℹ️'} "
             f"**New-account timeout:** "
-            f"{'Enabled' if bot.settings.suspicious_account_timeout_enabled else 'Disabled by configuration'}"
+            f"{'Enabled' if account_timeout_enabled else 'Disabled'}"
         )
         try:
             verification = await bot.database.get_verification_config(guild.id)
@@ -930,16 +953,20 @@ def register_security_group(bot: SentinelBot) -> None:
             f"{'✅' if alert_channel else '⚠️'} **Alert destination:** "
             f"{_channel_label(guild, alert_channel)}"
         )
+        spam_enabled = await bot.protection_enabled(guild.id, "anti_spam")
         lines.append(
-            f"{'✅' if bot.settings.spam_protection_enabled else 'ℹ️'} "
-            f"**Automatic anti-spam:** {'Enabled' if bot.settings.spam_protection_enabled else 'Disabled by configuration'}"
+            f"{'✅' if spam_enabled else 'ℹ️'} "
+            f"**Automatic anti-spam:** {'Enabled' if spam_enabled else 'Disabled'}"
+        )
+        account_timeout_enabled = await bot.protection_enabled(
+            guild.id, "suspicious_account_timeout"
         )
         lines.append(
-            f"{'✅' if bot.settings.suspicious_account_timeout_enabled else 'ℹ️'} "
+            f"{'✅' if account_timeout_enabled else 'ℹ️'} "
             f"**New-account review timeout:** "
             f"{bot.settings.suspicious_account_timeout_minutes} minutes"
-            if bot.settings.suspicious_account_timeout_enabled
-            else "ℹ️ **New-account review timeout:** Disabled by configuration"
+            if account_timeout_enabled
+            else "ℹ️ **New-account review timeout:** Disabled"
         )
         await _respond(
             interaction,

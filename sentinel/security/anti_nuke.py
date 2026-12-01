@@ -28,3 +28,8 @@ class AntiNukeDetector:
         if alert:
             self._last_alert[key] = current
         return count, alert
+
+    def forget_guild(self, guild_id: int) -> None:
+        for key in [key for key in self._actions if key[0] == guild_id]:
+            self._actions.pop(key, None)
+            self._last_alert.pop(key, None)

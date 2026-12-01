@@ -27,6 +27,13 @@ class AntiRaidDetectorTests(unittest.TestCase):
 
         self.assertEqual(detector.record_join(1, now=11), 1)
 
+    def test_forget_guild_starts_a_fresh_join_window(self) -> None:
+        detector = AntiRaidDetector(threshold=2, window_seconds=10)
+        detector.record_join(1, now=0)
+        detector.forget_guild(1)
+
+        self.assertEqual(detector.record_join(1, now=1), 1)
+
 
 class AntiNukeDetectorTests(unittest.TestCase):
     def test_sensitive_actions_alert_once_per_window(self) -> None:
@@ -42,6 +49,15 @@ class AntiNukeDetectorTests(unittest.TestCase):
         detector.record_action(1, 5, now=0)
 
         self.assertEqual(detector.record_action(1, 5, now=11), (1, False))
+
+    def test_forget_guild_clears_its_action_window_only(self) -> None:
+        detector = AntiNukeDetector(threshold=3, window_seconds=10)
+        detector.record_action(1, 5, now=0)
+        detector.record_action(2, 5, now=0)
+        detector.forget_guild(1)
+
+        self.assertEqual(detector.record_action(1, 5, now=1), (1, False))
+        self.assertEqual(detector.record_action(2, 5, now=1), (2, False))
 
 
 class AntiSpamDetectorTests(unittest.TestCase):
@@ -103,6 +119,15 @@ class AntiSpamDetectorTests(unittest.TestCase):
         )
         self.assertIsNone(
             self.detector.record_message(2, 2, set(), False, now=1)
+        )
+
+    def test_forget_guild_clears_its_message_window(self) -> None:
+        for timestamp in range(5):
+            self.detector.record_message(1, 2, set(), False, now=timestamp)
+        self.detector.forget_guild(1)
+
+        self.assertIsNone(
+            self.detector.record_message(1, 2, set(), False, now=5)
         )
 
     def test_timeout_schedule_doubles_after_twenty_minutes_and_caps_at_28_days(self) -> None:

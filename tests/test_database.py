@@ -131,6 +131,37 @@ class DatabaseTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(ValueError):
                 await database.set_category_log_channel(10, "unknown", 32)
 
+    async def test_dashboard_protection_overrides_and_channel_routing_persist(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            database = Database(Path(temporary_directory) / "sentinel.sqlite3")
+            await database.initialize()
+
+            self.assertEqual(await database.get_protection_overrides(10), {})
+            await database.set_protection_enabled(10, "anti_spam", False)
+            await database.set_protection_enabled(10, "anti_nuke", True)
+            self.assertEqual(
+                await database.get_protection_overrides(10),
+                {"anti_spam": False, "anti_nuke": True},
+            )
+            with self.assertRaises(ValueError):
+                await database.set_protection_enabled(10, "unknown", True)
+
+            await database.set_channel_routing(
+                10,
+                20,
+                21,
+                {"anti_spam": 22, "raid_monitor": None},
+            )
+            self.assertEqual(await database.get_alert_channel(10), 20)
+            self.assertEqual(await database.get_log_channel(10), 21)
+            self.assertEqual(
+                await database.get_category_log_channels(10), {"anti_spam": 22}
+            )
+            with self.assertRaises(ValueError):
+                await database.set_channel_routing(10, 30, 31, {"unknown": 32})
+            self.assertEqual(await database.get_alert_channel(10), 20)
+            self.assertEqual(await database.get_log_channel(10), 21)
+
     async def test_verification_configuration_is_server_scoped_and_persistent(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
             database = Database(Path(temporary_directory) / "sentinel.sqlite3")

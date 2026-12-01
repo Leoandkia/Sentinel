@@ -107,6 +107,11 @@ class AntiSpamDetector:
         self._messages.pop(key, None)
         self._active_level.pop(key, None)
 
+    def forget_guild(self, guild_id: int) -> None:
+        for key in [key for key in self._messages if key[0] == guild_id]:
+            self._messages.pop(key, None)
+            self._active_level.pop(key, None)
+
 
 def timeout_seconds_for_strike(strike_count: int) -> int:
     if strike_count < 1:
