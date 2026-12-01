@@ -214,7 +214,13 @@ Accounts are stored in PostgreSQL (`DATABASE_URL`) with scrypt password
 hashes; raw passwords are never stored. Schema migrations in `migrations/` are
 applied automatically at startup. Roles: `admin` can manage every server; `user`
 can manage only the servers granted to them. On first start, if no users exist,
-an admin is created from `DASHBOARD_USERNAME`/`DASHBOARD_PASSWORD`. Anyone can create an account at `/register`; self-registered accounts are
+an admin is created from `DASHBOARD_USERNAME`/`DASHBOARD_PASSWORD`. With `DISCORD_CLIENT_SECRET` set, **Continue with Discord** signs users in with
+Discord (scopes `identify guilds`; the token is not stored) and, at each login,
+gives them access to the servers Sentinel is in where they are the owner or have
+Administrator or Manage Server. `BOT_OWNER_ID` signs in as an admin. Register
+`https://YOUR-DOMAIN/auth/discord/callback` as a redirect in the Discord developer portal.
+
+Anyone can create an account at `/register`; self-registered accounts are
 plain users with no servers until an admin grants them in `/admin/users`.
 You can also manage accounts with:
 

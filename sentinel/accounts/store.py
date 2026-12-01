@@ -124,9 +124,9 @@ class AccountStore:
             "WHERE lower(username) = lower($1)",
             username.strip(),
         )
-        stored = row["password_hash"] if row else DUMMY_HASH
+        stored = (row["password_hash"] if row else None) or DUMMY_HASH
         valid = await asyncio.to_thread(verify_password, password, stored)
-        if row is None or not valid or not row["is_active"]:
+        if row is None or row["password_hash"] is None or not valid or not row["is_active"]:
             return None
         await self.pool.execute(
             "UPDATE users SET last_login_at = now() WHERE id = $1", row["id"]
@@ -195,3 +195,56 @@ class AccountStore:
                 user_id,
                 guild_id,
             )
+
+    async def login_with_discord(
+        self,
+        discord_id: int,
+        display_name: str,
+        guild_ids: frozenset[int],
+        is_owner: bool = False,
+    ) -> User | None:
+        """Find or create the account for a Discord user and re-sync its servers."""
+        async with self.pool.acquire() as connection, connection.transaction():
+            row = await connection.fetchrow(
+                "SELECT id, username, role, is_active FROM users WHERE discord_id = $1",
+                discord_id,
+            )
+            if row is None:
+                base = re.sub(r"[^A-Za-z0-9_.-]", "_", display_name)[:50] or "discord"
+                base = base.ljust(3, "_")
+                row = None
+                for candidate in (base, f"{base}_{discord_id}"):
+                    row = await connection.fetchrow(
+                        "INSERT INTO users (username, password_hash, role, discord_id) "
+                        "VALUES ($1, NULL, $2, $3) ON CONFLICT DO NOTHING "
+                        "RETURNING id, username, role, is_active",
+                        candidate,
+                        "admin" if is_owner else "user",
+                        discord_id,
+                    )
+                    if row:
+                        break
+                if row is None:
+                    return None
+            elif not row["is_active"]:
+                return None
+            elif is_owner and row["role"] != "admin":
+                await connection.execute(
+                    "UPDATE users SET role = 'admin' WHERE id = $1", row["id"]
+                )
+                row = {**dict(row), "role": "admin"}
+            await connection.execute(
+                "DELETE FROM user_guild_access WHERE user_id = $1 AND source = 'discord'",
+                row["id"],
+            )
+            for guild_id in guild_ids:
+                await connection.execute(
+                    "INSERT INTO user_guild_access (user_id, guild_id, source) "
+                    "VALUES ($1, $2, 'discord') ON CONFLICT DO NOTHING",
+                    row["id"],
+                    guild_id,
+                )
+            await connection.execute(
+                "UPDATE users SET last_login_at = now() WHERE id = $1", row["id"]
+            )
+        return User(row["id"], row["username"], row["role"])
