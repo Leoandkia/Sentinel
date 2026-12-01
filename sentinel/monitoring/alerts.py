@@ -1,0 +1,88 @@
+from __future__ import annotations
+
+import logging
+import time
+
+import discord
+
+from config import Settings
+from sentinel.database.manager import Database
+from sentinel.ui_components import embed_layout
+
+logger = logging.getLogger(__name__)
+
+
+class AlertManager:
+    def __init__(self, settings: Settings, database: Database) -> None:
+        self.settings = settings
+        self.database = database
+        self._last_sent: dict[tuple[int, str, str], float] = {}
+
+    async def send(
+        self,
+        guild: discord.Guild,
+        title: str,
+        description: str,
+        severity: str = "medium",
+        category: str = "incident_response",
+    ) -> None:
+        key = (guild.id, category, title)
+        now = time.monotonic()
+        if now - self._last_sent.get(key, float("-inf")) < self.settings.alert_cooldown_seconds:
+            logger.warning(
+                "Throttled repeated security alert guild_id=%s title=%s", guild.id, title
+            )
+            return
+        self._last_sent[key] = now
+
+        category_channel_id = await self.database.get_category_log_channel(
+            guild.id, category
+        )
+        fallback_channel_id = await self.database.get_alert_channel(guild.id)
+        if fallback_channel_id is None:
+            fallback_channel_id = self.settings.alert_channel_id
+        primary_channel_id = category_channel_id or fallback_channel_id
+
+        channel_ids = []
+        if primary_channel_id is not None:
+            channel_ids.append(primary_channel_id)
+        if category != "security_reports":
+            reports_channel_id = await self.database.get_category_log_channel(
+                guild.id, "security_reports"
+            )
+            if reports_channel_id is not None and reports_channel_id not in channel_ids:
+                channel_ids.append(reports_channel_id)
+
+        if not channel_ids:
+            logger.warning(
+                "Security alert guild_id=%s severity=%s title=%s detail=%s",
+                guild.id,
+                severity,
+                title,
+                description,
+            )
+            return
+        embed = discord.Embed(
+            title=title[:256],
+            description=description[:4000],
+            color=discord.Color.red() if severity == "high" else discord.Color.orange(),
+            timestamp=discord.utils.utcnow(),
+        )
+        embed.set_footer(text=f"Sentinel security alert · {category.replace('_', ' ')} · {severity}")
+        for channel_id in channel_ids:
+            channel = guild.get_channel(channel_id)
+            if channel is None:
+                logger.warning(
+                    "Security alert channel unavailable guild_id=%s channel_id=%s",
+                    guild.id,
+                    channel_id,
+                )
+                continue
+            try:
+                await channel.send(view=embed_layout(embed))
+            except discord.HTTPException:
+                logger.exception(
+                    "Could not send security alert to guild_id=%s channel_id=%s",
+                    guild.id,
+                    channel_id,
+                )
