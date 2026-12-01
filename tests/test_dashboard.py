@@ -227,3 +227,56 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(error.exception.status_code, 404)
         self.assertEqual(await self.database.get_protection_overrides(10), {})
 
+
+class RegistrationTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self) -> None:
+        self.created: list[tuple] = []
+        created = self.created
+
+        class Accounts:
+            async def create_user(self, username, password, role="user", guild_ids=()):
+                created.append((username, role))
+                return User(3, username, role)
+
+            async def create_session(self, user):
+                return "token"
+
+        self.app = create_dashboard_app(
+            SimpleNamespace(guilds=[]), SimpleNamespace(), SimpleNamespace(), Accounts()
+        )
+
+    def _route(self, path: str, method: str):
+        return next(
+            route
+            for route in self.app.routes
+            if getattr(route, "path", None) == path and method in route.methods
+        )
+
+    async def test_register_creates_plain_user_and_logs_in(self) -> None:
+        request = _form_request(
+            "/register",
+            {"username": "newbie", "password": "a-long-password", "confirm": "a-long-password", "role": "admin"},
+            csrf=None,
+        )
+        response = await self._route("/register", "POST").endpoint(request)
+
+        self.assertEqual(response.status_code, 303)
+        self.assertEqual(self.created, [("newbie", "user")])
+        cookie = response.headers["set-cookie"]
+        for flag in ("HttpOnly", "Secure", "SameSite=lax"):
+            self.assertIn(flag, cookie)
+
+    async def test_register_rejects_mismatched_passwords(self) -> None:
+        request = _form_request(
+            "/register",
+            {"username": "newbie", "password": "a-long-password", "confirm": "different-one"},
+            csrf=None,
+        )
+        response = await self._route("/register", "POST").endpoint(request)
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(self.created, [])
+
+    async def test_login_page_links_to_registration(self) -> None:
+        page = (await self._route("/login", "GET").endpoint()).body.decode()
+        self.assertIn('href="/register"', page)
