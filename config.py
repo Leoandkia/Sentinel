@@ -26,6 +26,14 @@ def _boolean(name: str, default: bool) -> bool:
     return value in {"1", "true", "yes", "on"}
 
 
+def _discord_redirect_uri() -> str:
+    explicit = os.getenv("DISCORD_REDIRECT_URI", "").strip()
+    if explicit:
+        return explicit
+    domain = os.getenv("RAILWAY_PUBLIC_DOMAIN", "").strip()
+    return f"https://{domain}/auth/discord/callback" if domain else ""
+
+
 @dataclass(frozen=True)
 class Settings:
     discord_token: str
@@ -37,6 +45,9 @@ class Settings:
     dashboard_username: str
     dashboard_password: str
     database_url: str
+    discord_client_id: str
+    discord_client_secret: str
+    discord_redirect_uri: str
     dashboard_enabled: bool
     alert_cooldown_seconds: int
     owner_user_id: int | None
@@ -106,6 +117,11 @@ class Settings:
             dashboard_username=dashboard_username,
             dashboard_password=dashboard_password,
             database_url=database_url,
+            discord_client_id=(
+                os.getenv("DISCORD_CLIENT_ID") or os.getenv("CLIENT_ID", "")
+            ).strip(),
+            discord_client_secret=os.getenv("DISCORD_CLIENT_SECRET", "").strip(),
+            discord_redirect_uri=_discord_redirect_uri(),
             dashboard_enabled=dashboard_enabled,
             alert_cooldown_seconds=_integer("ALERT_COOLDOWN_SECONDS", 10),
             owner_user_id=_optional_id("BOT_OWNER_ID"),

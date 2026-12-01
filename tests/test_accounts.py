@@ -5,6 +5,7 @@ import unittest
 
 import asyncpg
 
+from sentinel.accounts.discord_oauth import managed_guilds
 from sentinel.accounts.migrate import run_migrations
 from sentinel.accounts.passwords import hash_password, verify_password
 from sentinel.accounts.store import AccountStore
@@ -20,6 +21,17 @@ class PasswordTests(unittest.TestCase):
         self.assertFalse(verify_password("x", "garbage"))
 
 
+class DiscordPermissionTests(unittest.TestCase):
+    def test_only_owner_admin_or_manage_server_count(self) -> None:
+        guilds = [
+            {"id": "1", "owner": True, "permissions": "0"},
+            {"id": "2", "owner": False, "permissions": str(0x8)},
+            {"id": "3", "owner": False, "permissions": str(0x20)},
+            {"id": "4", "owner": False, "permissions": str(0x400)},
+        ]
+        self.assertEqual(managed_guilds(guilds), frozenset({1, 2, 3}))
+
+
 @unittest.skipUnless(os.getenv("TEST_DATABASE_URL"), "TEST_DATABASE_URL not set")
 class AccountStoreTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
@@ -27,7 +39,9 @@ class AccountStoreTests(unittest.IsolatedAsyncioTestCase):
         await self.pool.execute(
             "DROP TABLE IF EXISTS sessions, user_guild_access, users, schema_migrations"
         )
-        self.assertEqual(await run_migrations(self.pool), ["0001_accounts"])
+        self.assertEqual(
+            await run_migrations(self.pool), ["0001_accounts", "0002_discord_login"]
+        )
         self.store = AccountStore(self.pool)
 
     async def asyncTearDown(self) -> None:
@@ -56,6 +70,18 @@ class AccountStoreTests(unittest.IsolatedAsyncioTestCase):
 
         await self.store.delete_session(token)
         self.assertIsNone(await self.store.get_session(token))
+
+    async def test_discord_login_creates_passwordless_user_and_syncs_servers(self) -> None:
+        user = await self.store.login_with_discord(555, "Cool Name", frozenset({1, 2}))
+        self.assertEqual((user.username, user.role), ("Cool_Name", "user"))
+        again = await self.store.login_with_discord(555, "Renamed", frozenset({2, 3}))
+        self.assertEqual(again.id, user.id)
+        session = await self.store.get_session(await self.store.create_session(again))
+        self.assertEqual(session.guild_ids, frozenset({2, 3}))
+        self.assertIsNone(await self.store.authenticate("Cool_Name", "anything-long-enough"))
+        owner = await self.store.login_with_discord(556, "Cool Name", frozenset(), True)
+        self.assertEqual(owner.role, "admin")
+        self.assertNotEqual(owner.username, user.username)
 
     async def test_admin_sees_all_and_short_passwords_rejected(self) -> None:
         admin = await self.store.create_user("root", "another-long-pass", "admin")

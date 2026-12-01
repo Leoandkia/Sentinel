@@ -6,6 +6,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import urlencode
 
+from unittest.mock import AsyncMock, patch
+
 from fastapi import HTTPException
 from starlette.requests import Request
 
@@ -280,3 +282,62 @@ class RegistrationTests(unittest.IsolatedAsyncioTestCase):
     async def test_login_page_links_to_registration(self) -> None:
         page = (await self._route("/login", "GET").endpoint()).body.decode()
         self.assertIn('href="/register"', page)
+
+class DiscordLoginTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self) -> None:
+        class Accounts:
+            calls: list[tuple] = []
+
+            async def login_with_discord(self, discord_id, name, guild_ids, is_owner):
+                self.calls.append((discord_id, set(guild_ids), is_owner))
+                return User(4, name, "user")
+
+            async def create_session(self, user):
+                return "token"
+
+        self.accounts = Accounts()
+        settings = SimpleNamespace(
+            discord_client_id="123",
+            discord_client_secret="s",
+            discord_redirect_uri="https://x.example/auth/discord/callback",
+            owner_user_id=None,
+        )
+        self.app = create_dashboard_app(
+            SimpleNamespace(guilds=[SimpleNamespace(id=10), SimpleNamespace(id=11)]),
+            SimpleNamespace(),
+            settings,
+            self.accounts,
+        )
+
+    def _endpoint(self, path: str):
+        return next(r for r in self.app.routes if getattr(r, "path", None) == path).endpoint
+
+    async def test_login_redirects_to_discord_with_state_cookie(self) -> None:
+        response = await self._endpoint("/auth/discord/login")()
+        location = response.headers["location"]
+        self.assertTrue(location.startswith("https://discord.com/oauth2/authorize?"))
+        self.assertIn("scope=identify+guilds", location)
+        self.assertIn("HttpOnly", response.headers["set-cookie"])
+        page = (await self._endpoint("/login")()).body.decode()
+        self.assertIn("Continue with Discord", page)
+
+    async def test_callback_rejects_bad_state(self) -> None:
+        request = _form_request("/auth/discord/callback", {})
+        request.scope["headers"].append((b"cookie", b"__Host-sentinel_oauth_state=good"))
+        response = await self._endpoint("/auth/discord/callback")(request, "code", "evil")
+        self.assertEqual(response.status_code, 400)
+
+    async def test_callback_grants_only_servers_the_bot_is_in(self) -> None:
+        from sentinel.accounts.discord_oauth import DiscordIdentity
+
+        request = _form_request("/auth/discord/callback", {})
+        request.scope["headers"].append((b"cookie", b"__Host-sentinel_oauth_state=good"))
+        identity = DiscordIdentity(77, "me", frozenset({10, 999}))
+        with patch(
+            "sentinel.administration.dashboard.discord_oauth.fetch_identity",
+            AsyncMock(return_value=identity),
+        ):
+            response = await self._endpoint("/auth/discord/callback")(request, "code", "good")
+        self.assertEqual(response.status_code, 303)
+        self.assertEqual(self.accounts.calls, [(77, {10}, False)])
+

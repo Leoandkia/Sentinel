@@ -3,6 +3,8 @@ from __future__ import annotations
 import asyncio
 import hmac
 import html
+import logging
+import secrets
 from contextlib import asynccontextmanager
 from typing import AsyncIterator, Protocol
 from urllib.parse import parse_qs, urlsplit
@@ -13,6 +15,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from config import Settings
+from sentinel.accounts import discord_oauth
 from sentinel.accounts.store import SESSION_TTL, AccountStore, Session, User
 from sentinel.database.manager import Database
 from sentinel.logging.categories import LOG_CATEGORIES
@@ -21,6 +24,11 @@ from sentinel.monitoring.system import system_snapshot
 from sentinel.security.auth import DashboardLoginLimiter
 
 SESSION_COOKIE = "__Host-sentinel_session"
+OAUTH_STATE_COOKIE = "__Host-sentinel_oauth_state"
+_DISCORD_BUTTON = (
+    '<a class="discord" href="/auth/discord/login">Continue with Discord</a>'
+    '<p class="alt">or use a username</p>'
+)
 _PROTECTION_LABELS = {
     "anti_raid": (
         "Raid-burst alerts",
@@ -71,11 +79,11 @@ h1{font-size:22px;margin:0 0 20px}label{display:flex;flex-direction:column;gap:7
 font-size:12px;margin-bottom:15px}input{background:#0c131d;color:#e5edf8;border:1px solid #222e3d;
 border-radius:8px;padding:11px;font:inherit}button{width:100%;background:#65e6b1;border:0;border-radius:8px;
 padding:11px;color:#08140f;font-weight:750;cursor:pointer}.error{color:#ff8792;margin:0 0 15px;font-size:13px}
-.alt{margin:18px 0 0;text-align:center;font-size:13px;color:#8793a6}.alt a{color:#65e6b1}"""
+.discord{display:block;text-align:center;background:#5865f2;color:#fff;border-radius:8px;padding:11px;font-weight:750;text-decoration:none;margin-bottom:6px}.alt{margin:18px 0 0;text-align:center;font-size:13px;color:#8793a6}.alt a{color:#65e6b1}"""
 
 
 def _auth_page(
-    title: str, action: str, fields: str, button: str, alt: str, error: str = ""
+    title: str, action: str, fields: str, button: str, alt: str, error: str = "", discord: bool = False
 ) -> HTMLResponse:
     notice = f'<p class="error" role="alert">{_escape(error)}</p>' if error else ""
     return HTMLResponse(
@@ -83,13 +91,13 @@ def _auth_page(
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport"
 content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark">
 <title>{title} · Sentinel</title><style>{_AUTH_STYLE}</style></head><body>
-<form method="post" action="{action}"><h1>{title}</h1>{notice}{fields}
+<form method="post" action="{action}"><h1>{title}</h1>{notice}{_DISCORD_BUTTON if discord else ''}{fields}
 <button type="submit">{button}</button><p class="alt">{alt}</p></form></body></html>""",
         headers={"Cache-Control": "no-store"},
     )
 
 
-def _login_page(error: str = "", registration: bool = True) -> HTMLResponse:
+def _login_page(error: str = "", registration: bool = True, discord: bool = False) -> HTMLResponse:
     return _auth_page(
         "Sign in to Sentinel",
         "/login",
@@ -99,10 +107,11 @@ def _login_page(error: str = "", registration: bool = True) -> HTMLResponse:
         "Sign in",
         'No account? <a href="/register">Create one</a>' if registration else "",
         error,
+        discord,
     )
 
 
-def _register_page(error: str = "") -> HTMLResponse:
+def _register_page(error: str = "", discord: bool = False) -> HTMLResponse:
     return _auth_page(
         "Create your account",
         "/register",
@@ -115,6 +124,7 @@ def _register_page(error: str = "") -> HTMLResponse:
         "Create account",
         'Already registered? <a href="/login">Sign in</a>',
         error,
+        discord,
     )
 
 
@@ -128,6 +138,11 @@ def create_dashboard_app(
     login_limiter = DashboardLoginLimiter()
     register_limiter = DashboardLoginLimiter(maximum_attempts=5, window_seconds=3600)
     registration_enabled = getattr(settings, "registration_enabled", True)
+    discord_enabled = bool(
+        getattr(settings, "discord_client_id", "")
+        and getattr(settings, "discord_client_secret", "")
+        and getattr(settings, "discord_redirect_uri", "")
+    )
 
     async def authenticate(request: Request) -> Session:
         token = request.cookies.get(SESSION_COOKIE)
@@ -186,7 +201,7 @@ def create_dashboard_app(
 
     @app.get("/login", response_class=HTMLResponse)
     async def login_form() -> HTMLResponse:
-        return _login_page(registration=registration_enabled)
+        return _login_page(registration=registration_enabled, discord=discord_enabled)
 
     @app.post("/login")
     async def login(request: Request) -> Response:
@@ -204,7 +219,7 @@ def create_dashboard_app(
         )
         if user is None:
             login_limiter.record_failure(client)
-            response = _login_page("Invalid username or password.", registration_enabled)
+            response = _login_page("Invalid username or password.", registration_enabled, discord_enabled)
             response.status_code = status.HTTP_401_UNAUTHORIZED
             return response
         login_limiter.clear(client)
@@ -224,11 +239,78 @@ def create_dashboard_app(
         )
         return response
 
+    @app.get("/auth/discord/login")
+    async def discord_login() -> RedirectResponse:
+        if not discord_enabled:
+            raise HTTPException(status_code=404, detail="Discord login is not configured")
+        state = secrets.token_urlsafe(24)
+        response = RedirectResponse(
+            discord_oauth.authorize_url(
+                settings.discord_client_id, settings.discord_redirect_uri, state
+            ),
+            status_code=status.HTTP_303_SEE_OTHER,
+        )
+        response.set_cookie(
+            OAUTH_STATE_COOKIE, state, max_age=600, path="/",
+            secure=True, httponly=True, samesite="lax",
+        )
+        return response
+
+    @app.get("/auth/discord/callback")
+    async def discord_callback(
+        request: Request,
+        code: str | None = Query(default=None),
+        state: str | None = Query(default=None),
+    ) -> Response:
+        if not discord_enabled:
+            raise HTTPException(status_code=404, detail="Discord login is not configured")
+        expected = request.cookies.get(OAUTH_STATE_COOKIE, "")
+        if not code or not state or not expected or not hmac.compare_digest(
+            state.encode(), expected.encode()
+        ):
+            response = _login_page(
+                "Discord sign-in was cancelled or expired. Try again.",
+                registration_enabled,
+                discord_enabled,
+            )
+            response.status_code = status.HTTP_400_BAD_REQUEST
+            response.delete_cookie(OAUTH_STATE_COOKIE, path="/", secure=True, httponly=True, samesite="lax")
+            return response
+        try:
+            identity = await discord_oauth.fetch_identity(
+                settings.discord_client_id,
+                settings.discord_client_secret,
+                settings.discord_redirect_uri,
+                code,
+            )
+        except Exception:
+            logging.getLogger(__name__).exception("Discord OAuth exchange failed")
+            response = _login_page(
+                "Could not sign in with Discord. Try again.", registration_enabled, discord_enabled
+            )
+            response.status_code = status.HTTP_502_BAD_GATEWAY
+            return response
+        bot_guilds = {item.id for item in bot.guilds}
+        is_owner = getattr(settings, "owner_user_id", None) == identity.id
+        user = await accounts.login_with_discord(
+            identity.id,
+            identity.username,
+            frozenset(identity.managed_guild_ids & bot_guilds),
+            is_owner,
+        )
+        if user is None:
+            response = _login_page("This account is disabled.", registration_enabled, discord_enabled)
+            response.status_code = status.HTTP_403_FORBIDDEN
+            return response
+        response = await start_session(user)
+        response.delete_cookie(OAUTH_STATE_COOKIE, path="/", secure=True, httponly=True, samesite="lax")
+        return response
+
     @app.get("/register", response_class=HTMLResponse)
     async def register_form() -> Response:
         if not registration_enabled:
             raise HTTPException(status_code=404, detail="Registration is disabled")
-        return _register_page()
+        return _register_page(discord=discord_enabled)
 
     @app.post("/register")
     async def register(request: Request) -> Response:
@@ -257,7 +339,7 @@ def create_dashboard_app(
                 error = str(problem)
         register_limiter.record_failure(client)
         if error:
-            response = _register_page(error)
+            response = _register_page(error, discord_enabled)
             response.status_code = status.HTTP_400_BAD_REQUEST
             return response
         return await start_session(user)
