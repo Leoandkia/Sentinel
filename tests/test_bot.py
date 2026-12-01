@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import os
 import tempfile
 import unittest
@@ -29,6 +30,42 @@ def _view_text(view: discord.ui.LayoutView) -> str:
 
 
 class SentinelBotTests(unittest.IsolatedAsyncioTestCase):
+    async def test_dashboard_runner_stays_alive_until_cancelled(self) -> None:
+        with patch.dict(
+            os.environ,
+            {"DISCORD_TOKEN": "test-token-not-used", "DASHBOARD_ENABLED": "false"},
+            clear=True,
+        ):
+            settings = Settings.from_env()
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            bot = SentinelBot(
+                settings, Database(Path(temporary_directory) / "sentinel.sqlite3")
+            )
+            entered = asyncio.Event()
+            exited = asyncio.Event()
+
+            class DashboardContext:
+                async def __aenter__(self) -> None:
+                    entered.set()
+
+                async def __aexit__(self, *_: object) -> None:
+                    exited.set()
+
+            try:
+                with patch(
+                    "sentinel.integrations.discord_bot.serve_dashboard",
+                    return_value=DashboardContext(),
+                ):
+                    task = asyncio.create_task(bot._dashboard_loop())
+                    await asyncio.wait_for(entered.wait(), timeout=1)
+                    self.assertFalse(task.done())
+                    task.cancel()
+                    with self.assertRaises(asyncio.CancelledError):
+                        await task
+                self.assertTrue(exited.is_set())
+            finally:
+                await bot.close()
+
     async def test_dashboard_protection_changes_apply_per_server_immediately(self) -> None:
         with patch.dict(
             os.environ,

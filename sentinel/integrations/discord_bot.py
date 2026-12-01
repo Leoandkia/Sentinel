@@ -1888,7 +1888,7 @@ class SentinelBot(discord.Client):
 
     async def _dashboard_loop(self) -> None:
         async with serve_dashboard(self, self.database, self.settings):
-            await self.wait_until_closed()
+            await asyncio.Event().wait()
 
     async def _backup_loop(self) -> None:
         await self.wait_until_ready()
