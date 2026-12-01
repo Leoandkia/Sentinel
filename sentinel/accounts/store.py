@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 import asyncio
-import re
 import hashlib
+import re
 import secrets
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -21,11 +21,17 @@ class UsernameTaken(ValueError):
     pass
 
 
+class DiscordAccountConflict(ValueError):
+    pass
+
+
 @dataclass(frozen=True)
 class User:
     id: int
     username: str
     role: str
+    discord_id: int | None = None
+    discord_username: str | None = None
 
     @property
     def is_admin(self) -> bool:
@@ -148,14 +154,18 @@ class AccountStore:
 
     async def get_session(self, token: str) -> Session | None:
         row = await self.pool.fetchrow(
-            "SELECT s.csrf_token, u.id, u.username, u.role FROM sessions s "
+            "SELECT s.csrf_token, u.id, u.username, u.role, u.discord_id, "
+            "u.discord_username FROM sessions s "
             "JOIN users u ON u.id = s.user_id "
             "WHERE s.token_hash = $1 AND s.expires_at > now() AND u.is_active",
             _hash_token(token),
         )
         if row is None:
             return None
-        user = User(row["id"], row["username"], row["role"])
+        user = User(
+            row["id"], row["username"], row["role"],
+            row["discord_id"], row["discord_username"],
+        )
         guild_ids = None
         if not user.is_admin:
             guild_ids = frozenset(
@@ -215,12 +225,14 @@ class AccountStore:
                 row = None
                 for candidate in (base, f"{base}_{discord_id}"):
                     row = await connection.fetchrow(
-                        "INSERT INTO users (username, password_hash, role, discord_id) "
-                        "VALUES ($1, NULL, $2, $3) ON CONFLICT DO NOTHING "
+                        "INSERT INTO users "
+                        "(username, password_hash, role, discord_id, discord_username) "
+                        "VALUES ($1, NULL, $2, $3, $4) ON CONFLICT DO NOTHING "
                         "RETURNING id, username, role, is_active",
                         candidate,
                         "admin" if is_owner else "user",
                         discord_id,
+                        display_name,
                     )
                     if row:
                         break
@@ -245,6 +257,85 @@ class AccountStore:
                     guild_id,
                 )
             await connection.execute(
-                "UPDATE users SET last_login_at = now() WHERE id = $1", row["id"]
+                "UPDATE users SET discord_username = $2, last_login_at = now() "
+                "WHERE id = $1",
+                row["id"],
+                display_name,
             )
-        return User(row["id"], row["username"], row["role"])
+        return User(row["id"], row["username"], row["role"], discord_id, display_name)
+
+    async def link_discord(
+        self,
+        user_id: int,
+        discord_id: int,
+        display_name: str,
+        guild_ids: frozenset[int],
+        is_owner: bool = False,
+    ) -> User | None:
+        """Link a verified Discord identity, merging only passwordless Discord accounts."""
+        try:
+            async with self.pool.acquire() as connection, connection.transaction():
+                user = await connection.fetchrow(
+                    "SELECT id, username, role, discord_id, is_active "
+                    "FROM users WHERE id = $1 FOR UPDATE",
+                    user_id,
+                )
+                if user is None or not user["is_active"]:
+                    return None
+                if user["discord_id"] not in (None, discord_id):
+                    raise DiscordAccountConflict(
+                        "This Sentinel account already has a different Discord identity."
+                    )
+
+                previous = await connection.fetchrow(
+                    "SELECT id, role, password_hash, is_active FROM users "
+                    "WHERE discord_id = $1 AND id <> $2 FOR UPDATE",
+                    discord_id,
+                    user_id,
+                )
+                keep_admin = is_owner or user["role"] == "admin"
+                if previous is not None:
+                    if previous["password_hash"] is not None or not previous["is_active"]:
+                        raise DiscordAccountConflict(
+                            "That Discord identity is already linked to another Sentinel account."
+                        )
+                    keep_admin = keep_admin or previous["role"] == "admin"
+                    await connection.execute(
+                        "INSERT INTO user_guild_access (user_id, guild_id, source) "
+                        "SELECT $1, guild_id, source FROM user_guild_access "
+                        "WHERE user_id = $2 ON CONFLICT DO NOTHING",
+                        user_id,
+                        previous["id"],
+                    )
+                    await connection.execute(
+                        "DELETE FROM users WHERE id = $1", previous["id"]
+                    )
+
+                row = await connection.fetchrow(
+                    "UPDATE users SET discord_id = $2, discord_username = $3, "
+                    "role = $4, last_login_at = now() WHERE id = $1 "
+                    "RETURNING id, username, role",
+                    user_id,
+                    discord_id,
+                    display_name,
+                    "admin" if keep_admin else user["role"],
+                )
+                if row is None:
+                    raise RuntimeError("Account disappeared while linking Discord.")
+                await connection.execute(
+                    "DELETE FROM user_guild_access "
+                    "WHERE user_id = $1 AND source = 'discord'",
+                    user_id,
+                )
+                for guild_id in guild_ids:
+                    await connection.execute(
+                        "INSERT INTO user_guild_access (user_id, guild_id, source) "
+                        "VALUES ($1, $2, 'discord') ON CONFLICT DO NOTHING",
+                        user_id,
+                        guild_id,
+                    )
+        except asyncpg.UniqueViolationError as error:
+            raise DiscordAccountConflict(
+                "That Discord identity is already linked to another Sentinel account."
+            ) from error
+        return User(row["id"], row["username"], row["role"], discord_id, display_name)

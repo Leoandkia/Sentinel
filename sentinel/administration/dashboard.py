@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import hmac
 import html
 import logging
@@ -17,7 +18,13 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Resp
 
 from config import Settings
 from sentinel.accounts import discord_oauth
-from sentinel.accounts.store import SESSION_TTL, AccountStore, Session, User
+from sentinel.accounts.store import (
+    SESSION_TTL,
+    AccountStore,
+    DiscordAccountConflict,
+    Session,
+    User,
+)
 from sentinel.administration import pages
 from sentinel.database.manager import Database
 from sentinel.logging.categories import LOG_CATEGORIES
@@ -27,6 +34,7 @@ from sentinel.security.auth import DashboardLoginLimiter
 STATIC_DIRECTORY = Path(__file__).parent / "static"
 SESSION_COOKIE = "__Host-sentinel_session"
 OAUTH_STATE_COOKIE = "__Host-sentinel_oauth_state"
+OAUTH_LINK_COOKIE = "__Host-sentinel_oauth_link"
 _DISCORD_BUTTON = (
     '<a class="discord" href="/auth/discord/login">Continue with Discord</a>'
     '<p class="alt">or use a username</p>'
@@ -175,6 +183,13 @@ def create_dashboard_app(
             _escape(session.csrf_token)
         )
 
+    def clear_oauth_cookies(response: Response) -> Response:
+        for cookie in (OAUTH_STATE_COOKIE, OAUTH_LINK_COOKIE):
+            response.delete_cookie(
+                cookie, path="/", secure=True, httponly=True, samesite="lax"
+            )
+        return response
+
     def require_same_origin(request: Request) -> None:
         origin = request.headers.get("origin")
         host = request.headers.get("host", "")
@@ -274,6 +289,80 @@ def create_dashboard_app(
             OAUTH_STATE_COOKIE, state, max_age=600, path="/",
             secure=True, httponly=True, samesite="lax",
         )
+        response.delete_cookie(
+            OAUTH_LINK_COOKIE, path="/", secure=True, httponly=True, samesite="lax"
+        )
+        return response
+
+    @app.get("/account", response_class=HTMLResponse)
+    async def account_page(
+        session: Session = Depends(authenticate),
+        status_message: str | None = Query(default=None, alias="status"),
+        error: str | None = Query(default=None),
+    ) -> HTMLResponse:
+        page = pages.Page(
+            username=session.user.username,
+            csrf=session.csrf_token,
+            is_admin=session.user.is_admin,
+            system=system_snapshot(),
+            connected=len(visible_guilds(session)),
+        )
+        messages = {
+            "discord_linked": ("Discord is now linked to this Sentinel account.", False),
+            "discord_link_expired": ("Discord linking expired. Please start again.", True),
+            "discord_link_failed": ("Discord could not be verified. Please try again.", True),
+            "discord_already_linked": (
+                "That Discord identity is already linked to another Sentinel account. "
+                "For safety, password-protected accounts cannot be merged.",
+                True,
+            ),
+        }
+        message, is_error = messages.get(
+            error or status_message or "", ("", False)
+        )
+        body = pages.account(
+            page,
+            discord_enabled,
+            session.user.discord_id,
+            session.user.discord_username,
+            message,
+            is_error,
+        )
+        return HTMLResponse(
+            pages.shell(page, "Account", body, "account"),
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.post("/account/discord/link")
+    async def discord_link(
+        request: Request, session: Session = Depends(authenticate)
+    ) -> RedirectResponse:
+        if not discord_enabled:
+            raise HTTPException(status_code=404, detail="Discord login is not configured")
+        require_same_origin(request)
+        form = await parse_form(request)
+        require_csrf(session, form)
+        session_token = request.cookies.get(SESSION_COOKIE, "")
+        if not session_token:
+            raise HTTPException(status_code=401, detail="Authentication required")
+        state = secrets.token_urlsafe(24)
+        response = RedirectResponse(
+            discord_oauth.authorize_url(
+                settings.discord_client_id, settings.discord_redirect_uri, state
+            ),
+            status_code=status.HTTP_303_SEE_OTHER,
+        )
+        response.set_cookie(
+            OAUTH_STATE_COOKIE, state, max_age=600, path="/",
+            secure=True, httponly=True, samesite="lax",
+        )
+        link_proof = hmac.new(
+            session_token.encode(), state.encode(), hashlib.sha256
+        ).hexdigest()
+        response.set_cookie(
+            OAUTH_LINK_COOKIE, link_proof, max_age=600, path="/",
+            secure=True, httponly=True, samesite="lax",
+        )
         return response
 
     @app.get("/auth/discord/callback")
@@ -285,17 +374,47 @@ def create_dashboard_app(
         if not discord_enabled:
             raise HTTPException(status_code=404, detail="Discord login is not configured")
         expected = request.cookies.get(OAUTH_STATE_COOKIE, "")
+        link_proof = request.cookies.get(OAUTH_LINK_COOKIE)
         if not code or not state or not expected or not hmac.compare_digest(
             state.encode(), expected.encode()
         ):
+            if link_proof is not None:
+                return clear_oauth_cookies(
+                    RedirectResponse(
+                        "/account?error=discord_link_expired",
+                        status_code=status.HTTP_303_SEE_OTHER,
+                    )
+                )
             response = _login_page(
                 "Discord sign-in was cancelled or expired. Try again.",
                 registration_enabled,
                 discord_enabled,
             )
             response.status_code = status.HTTP_400_BAD_REQUEST
-            response.delete_cookie(OAUTH_STATE_COOKIE, path="/", secure=True, httponly=True, samesite="lax")
-            return response
+            return clear_oauth_cookies(response)
+
+        link_session: Session | None = None
+        if link_proof is not None:
+            session_token = request.cookies.get(SESSION_COOKIE, "")
+            expected_proof = (
+                hmac.new(session_token.encode(), state.encode(), hashlib.sha256).hexdigest()
+                if session_token
+                else ""
+            )
+            if not session_token or not hmac.compare_digest(
+                link_proof.encode(), expected_proof.encode()
+            ):
+                return clear_oauth_cookies(
+                    RedirectResponse(
+                        "/account?error=discord_link_expired",
+                        status_code=status.HTTP_303_SEE_OTHER,
+                    )
+                )
+            link_session = await accounts.get_session(session_token)
+            if link_session is None:
+                return clear_oauth_cookies(
+                    RedirectResponse("/login", status_code=status.HTTP_303_SEE_OTHER)
+                )
         try:
             identity = await discord_oauth.fetch_identity(
                 settings.discord_client_id,
@@ -305,26 +424,59 @@ def create_dashboard_app(
             )
         except Exception:
             logging.getLogger(__name__).exception("Discord OAuth exchange failed")
+            if link_session is not None:
+                return clear_oauth_cookies(
+                    RedirectResponse(
+                        "/account?error=discord_link_failed",
+                        status_code=status.HTTP_303_SEE_OTHER,
+                    )
+                )
             response = _login_page(
                 "Could not sign in with Discord. Try again.", registration_enabled, discord_enabled
             )
             response.status_code = status.HTTP_502_BAD_GATEWAY
-            return response
+            return clear_oauth_cookies(response)
         bot_guilds = {item.id for item in bot.guilds}
         is_owner = getattr(settings, "owner_user_id", None) == identity.id
+        guild_ids = frozenset(identity.managed_guild_ids & bot_guilds)
+        if link_session is not None:
+            try:
+                linked = await accounts.link_discord(
+                    link_session.user.id,
+                    identity.id,
+                    identity.username,
+                    guild_ids,
+                    is_owner,
+                )
+            except DiscordAccountConflict:
+                return clear_oauth_cookies(
+                    RedirectResponse(
+                        "/account?error=discord_already_linked",
+                        status_code=status.HTTP_303_SEE_OTHER,
+                    )
+                )
+            if linked is None:
+                return clear_oauth_cookies(
+                    RedirectResponse("/login", status_code=status.HTTP_303_SEE_OTHER)
+                )
+            return clear_oauth_cookies(
+                RedirectResponse(
+                    "/account?status=discord_linked",
+                    status_code=status.HTTP_303_SEE_OTHER,
+                )
+            )
         user = await accounts.login_with_discord(
             identity.id,
             identity.username,
-            frozenset(identity.managed_guild_ids & bot_guilds),
+            guild_ids,
             is_owner,
         )
         if user is None:
             response = _login_page("This account is disabled.", registration_enabled, discord_enabled)
             response.status_code = status.HTTP_403_FORBIDDEN
-            return response
+            return clear_oauth_cookies(response)
         response = await start_session(user)
-        response.delete_cookie(OAUTH_STATE_COOKIE, path="/", secure=True, httponly=True, samesite="lax")
-        return response
+        return clear_oauth_cookies(response)
 
     @app.get("/register", response_class=HTMLResponse)
     async def register_form() -> Response:

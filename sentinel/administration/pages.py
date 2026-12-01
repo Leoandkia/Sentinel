@@ -148,8 +148,13 @@ background:#2a2314;color:#d9b866}.sev.medium{background:#3a2c10;color:var(--ambe
 .none{padding:34px;text-align:center;color:var(--mut)}
 .sys{display:flex;gap:10px;flex-wrap:wrap;margin-top:40px;color:var(--dim);font-size:12px}
 .sys span{padding:7px 12px;border:1px solid var(--line);border-radius:999px;background:var(--s1)}.sys b{color:var(--text);margin-left:5px}
+.account-panel{max-width:760px;padding:24px}.account-panel h2{margin:8px 0;font-size:22px}
+.account-panel p{color:var(--mut);max-width:600px}.account-state{display:inline-flex;padding:6px 11px;border:1px solid var(--line2);
+border-radius:999px;color:var(--mut);font-size:12px;font-weight:700}.account-state.connected{color:var(--a);border-color:#6b5424;background:#2a2110}
+.account-panel form{padding:0}.account-panel .primary{margin-top:8px}
+.account-shortcut{display:none;padding:7px 10px;border:1px solid var(--line);border-radius:9px;color:var(--mut);font-weight:600}
 @media(max-width:760px){.nav-in{padding:0 16px}.wrap{padding:26px 16px 60px}.nav-links{display:none}.who span.n{display:none}
-.pgrid{grid-template-columns:1fr}.toolbar{top:66px}}
+.nav-right{gap:7px}.account-shortcut{display:inline-flex}.pgrid{grid-template-columns:1fr}.toolbar{top:66px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;scroll-behavior:auto!important}}
 """
 
@@ -190,9 +195,10 @@ def shell(page: Page, title: str, body: str, active: str, script: str = "") -> s
 <meta name="color-scheme" content="dark"><meta name="theme-color" content="#080706"><link rel="icon" href="/static/favicon.png">
 <title>{esc(title)} · Sentinel</title><style>{CSS}</style></head><body>
 <header class="nav"><div class="nav-in"><a class="brand" href="/dashboard"><img class="mark" src="/static/logo.png" alt="" width="34" height="34">SENTINEL</a>
-<nav class="nav-links"><a href="/dashboard" class="{"on" if active == "servers" else ""}">Servers</a>{admin}
+<nav class="nav-links"><a href="/dashboard" class="{"on" if active == "servers" else ""}">Servers</a>
+<a href="/account" class="{"on" if active == "account" else ""}">Account</a>{admin}
 <a href="https://discord.gg/wT2kntxzqs" target="_blank" rel="noopener noreferrer">Community</a></nav>
-<div class="nav-right"><div class="who"><span class="av">{esc(page.username[:1].upper())}</span>
+<div class="nav-right"><a class="account-shortcut" href="/account">Account</a><div class="who"><span class="av">{esc(page.username[:1].upper())}</span>
 <span class="n">{esc(page.username)}</span>
 <form method="post" action="/logout" style="margin:0"><input type="hidden" name="csrf_token" value="{esc(page.csrf)}">
 <button type="submit">Sign out</button></form></div></div></div></header>
@@ -263,6 +269,50 @@ def picker(page: Page, servers: list[ServerCard], no_access_hint: bool) -> str:
         sections = f'<div class="grid">{"".join(_card(s) for s in servers)}</div>'
     none = '<div class="empty hide" id="none"><h2>No matching servers</h2><p>Try a different name.</p></div>'
     return head + toolbar + sections + none
+
+
+def account(
+    page: Page,
+    discord_enabled: bool,
+    discord_id: int | None,
+    discord_username: str | None,
+    message: str = "",
+    message_is_error: bool = False,
+) -> str:
+    connected = discord_id is not None
+    state = (
+        f'<span class="account-state connected">Connected as {esc(discord_username or "Discord user")}</span>'
+        if connected
+        else '<span class="account-state">Not connected</span>'
+    )
+    identity = (
+        f'<p>Discord user ID: <strong>{discord_id}</strong>. '
+        "Continue with Discord will sign you into this Sentinel account.</p>"
+        if connected
+        else "<p>Connect Discord so that signing in with Discord takes you to this Sentinel account "
+        "instead of creating a separate account.</p>"
+    )
+    if connected or not discord_enabled:
+        action = (
+            '<p>Discord sign-in is not configured for this service.</p>'
+            if not connected and not discord_enabled
+            else ""
+        )
+    else:
+        action = (
+            f'<form method="post" action="/account/discord/link">'
+            f'<input type="hidden" name="csrf_token" value="{esc(page.csrf)}">'
+            '<button class="primary" type="submit">Link Discord</button></form>'
+        )
+    notice = (
+        f'<div class="notice" role="{"alert" if message_is_error else "status"}">{esc(message)}</div>'
+        if message
+        else ""
+    )
+    return f"""<div class="hero"><div><span class="eyebrow">Account settings</span>
+<h1>Your account</h1><p class="sub">Signed in as {esc(page.username)}.</p></div></div>{notice}
+<section class="panel account-panel"><span class="eyebrow">Linked identity</span><h2>Discord</h2>
+{state}{identity}{action}</section>"""
 
 
 def detail(page: Page, data: DetailData) -> str:

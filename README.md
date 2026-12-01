@@ -222,6 +222,10 @@ Administrator or Manage Server. `BOT_OWNER_ID` signs in as an admin. Register
 
 Anyone can create an account at `/register`; self-registered accounts are
 plain users with no servers until an admin grants them in `/admin/users`.
+To connect Discord to an existing account, sign in and open **Account** in the
+dashboard, then choose **Link Discord**. Discord-created passwordless accounts
+can be consolidated into that account with their manual server grants; accounts
+that already have passwords are never merged.
 You can also manage accounts with:
 
     python main.py --create-user alice --grant-guild 123456789012345678

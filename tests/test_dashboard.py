@@ -12,7 +12,11 @@ from fastapi import HTTPException
 from starlette.requests import Request
 
 from sentinel.accounts.store import Session, User
-from sentinel.administration.dashboard import create_dashboard_app
+from sentinel.administration.dashboard import (
+    OAUTH_LINK_COOKIE,
+    SESSION_COOKIE,
+    create_dashboard_app,
+)
 from sentinel.database.manager import Database
 
 
@@ -287,10 +291,22 @@ class DiscordLoginTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
         class Accounts:
             calls: list[tuple] = []
+            link_calls: list[tuple] = []
 
             async def login_with_discord(self, discord_id, name, guild_ids, is_owner):
                 self.calls.append((discord_id, set(guild_ids), is_owner))
                 return User(4, name, "user")
+
+            async def get_session(self, token):
+                if token == "token":
+                    return Session(User(4, "normal", "user"), "csrf-ok", frozenset())
+                return None
+
+            async def link_discord(self, user_id, discord_id, name, guild_ids, is_owner):
+                self.link_calls.append(
+                    (user_id, discord_id, name, set(guild_ids), is_owner)
+                )
+                return User(user_id, "normal", "user", discord_id, name)
 
             async def create_session(self, user):
                 return "token"
@@ -340,4 +356,100 @@ class DiscordLoginTests(unittest.IsolatedAsyncioTestCase):
             response = await self._endpoint("/auth/discord/callback")(request, "code", "good")
         self.assertEqual(response.status_code, 303)
         self.assertEqual(self.accounts.calls, [(77, {10}, False)])
+
+    async def test_account_page_offers_discord_link_for_signed_in_user(self) -> None:
+        response = await self._endpoint("/account")(
+            Session(User(4, "normal", "user"), "csrf-ok", frozenset()), None, None
+        )
+        page = response.body.decode()
+
+        self.assertIn("Link Discord", page)
+        self.assertIn('action="/account/discord/link"', page)
+        self.assertIn('name="csrf_token" value="csrf-ok"', page)
+
+    async def test_link_requires_csrf_and_binds_callback_to_current_session(self) -> None:
+        request = _form_request("/account/discord/link", {}, csrf=None)
+        request.scope["headers"].append(
+            (b"cookie", b"__Host-sentinel_session=token")
+        )
+        with self.assertRaises(HTTPException) as error:
+            await self._endpoint("/account/discord/link")(request, Session(
+                User(4, "normal", "user"), "csrf-ok", frozenset()
+            ))
+        self.assertEqual(error.exception.status_code, 403)
+
+        request = _form_request("/account/discord/link", {})
+        request.scope["headers"].append(
+            (b"cookie", b"__Host-sentinel_session=token")
+        )
+        response = await self._endpoint("/account/discord/link")(request, Session(
+            User(4, "normal", "user"), "csrf-ok", frozenset()
+        ))
+        self.assertEqual(response.status_code, 303)
+        set_cookies = [
+            value.decode()
+            for name, value in response.raw_headers
+            if name.lower() == b"set-cookie"
+        ]
+        self.assertTrue(any(OAUTH_LINK_COOKIE in cookie for cookie in set_cookies))
+
+    async def test_callback_links_discord_without_replacing_sentinel_session(self) -> None:
+        import hashlib
+        import hmac
+
+        from sentinel.accounts.discord_oauth import DiscordIdentity
+
+        state = "good"
+        proof = hmac.new(b"token", state.encode(), hashlib.sha256).hexdigest()
+        request = _form_request("/auth/discord/callback", {})
+        request.scope["headers"].append(
+            (
+                b"cookie",
+                (
+                    f"__Host-sentinel_oauth_state={state}; "
+                    f"__Host-sentinel_oauth_link={proof}; "
+                    "__Host-sentinel_session=token"
+                ).encode(),
+            )
+        )
+        identity = DiscordIdentity(77, "me", frozenset({10, 999}))
+        with patch(
+            "sentinel.administration.dashboard.discord_oauth.fetch_identity",
+            AsyncMock(return_value=identity),
+        ):
+            response = await self._endpoint("/auth/discord/callback")(
+                request, "code", state
+            )
+
+        self.assertEqual(response.status_code, 303)
+        self.assertEqual(response.headers["location"], "/account?status=discord_linked")
+        self.assertEqual(
+            self.accounts.link_calls, [(4, 77, "me", {10}, False)]
+        )
+        self.assertNotIn(SESSION_COOKIE, response.headers.get("set-cookie", ""))
+
+    async def test_callback_rejects_link_proof_from_a_different_session(self) -> None:
+        import hashlib
+        import hmac
+
+        request = _form_request("/auth/discord/callback", {})
+        proof = hmac.new(b"old-token", b"good", hashlib.sha256).hexdigest()
+        request.scope["headers"].append(
+            (
+                b"cookie",
+                (
+                    "__Host-sentinel_oauth_state=good; "
+                    f"__Host-sentinel_oauth_link={proof}; "
+                    f"{SESSION_COOKIE}=token"
+                ).encode(),
+            )
+        )
+
+        response = await self._endpoint("/auth/discord/callback")(
+            request, "code", "good"
+        )
+
+        self.assertEqual(response.status_code, 303)
+        self.assertEqual(response.headers["location"], "/account?error=discord_link_expired")
+        self.assertEqual(self.accounts.link_calls, [])
 
