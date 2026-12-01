@@ -61,7 +61,15 @@ async def main() -> None:
         pass
     database = Database(Path(tempfile.mkdtemp()) / "preview.sqlite3")
     await database.initialize()
-    app = create_dashboard_app(FakeBot(count, database), database, SimpleNamespace(), accounts)
+    app = create_dashboard_app(FakeBot(count, database), database,
+        SimpleNamespace(
+            discord_client_id="0",
+            discord_client_secret="preview",
+            discord_redirect_uri="https://example.invalid/auth/discord/callback",
+            owner_user_id=None,
+        ),
+        accounts,
+    )
     await uvicorn.Server(uvicorn.Config(app, host="0.0.0.0", port=8080)).serve()
 
 

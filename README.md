@@ -220,6 +220,10 @@ gives them access to the servers Sentinel is in where they are the owner or have
 Administrator or Manage Server. `BOT_OWNER_ID` signs in as an admin. Register
 `https://YOUR-DOMAIN/auth/discord/callback` as a redirect in the Discord developer portal.
 
+Signed-in users can link Discord on the **Account** page (`/account`), so password and
+Discord sign-in open the same account. Linking merges an earlier Discord-only account into
+it, and unlinking needs a password on the account.
+
 Anyone can create an account at `/register`; self-registered accounts are
 plain users with no servers until an admin grants them in `/admin/users`.
 You can also manage accounts with:

@@ -248,3 +248,79 @@ class AccountStore:
                 "UPDATE users SET last_login_at = now() WHERE id = $1", row["id"]
             )
         return User(row["id"], row["username"], row["role"])
+
+    async def get_account(self, user_id: int) -> dict | None:
+        row = await self.pool.fetchrow(
+            "SELECT id, username, role, discord_id, password_hash IS NOT NULL AS has_password "
+            "FROM users WHERE id = $1",
+            user_id,
+        )
+        return dict(row) if row else None
+
+    async def link_discord(
+        self,
+        user_id: int,
+        discord_id: int,
+        guild_ids: frozenset[int],
+        is_owner: bool = False,
+    ) -> str:
+        """Attach a Discord identity to an existing account.
+
+        Returns "ok" or "taken" (the Discord identity belongs to another account
+        that has its own password). A Discord-only account created by an earlier
+        "Continue with Discord" login is merged into this one.
+        """
+        async with self.pool.acquire() as connection, connection.transaction():
+            other = await connection.fetchrow(
+                "SELECT id, role, password_hash IS NOT NULL AS has_password "
+                "FROM users WHERE discord_id = $1 FOR UPDATE",
+                discord_id,
+            )
+            if other is not None and other["id"] != user_id:
+                if other["has_password"]:
+                    return "taken"
+                if other["role"] == "admin":
+                    await connection.execute(
+                        "UPDATE users SET role = 'admin' WHERE id = $1", user_id
+                    )
+                await connection.execute("DELETE FROM users WHERE id = $1", other["id"])
+            await connection.execute(
+                "UPDATE users SET discord_id = $2, last_login_at = now() WHERE id = $1",
+                user_id,
+                discord_id,
+            )
+            if is_owner:
+                await connection.execute(
+                    "UPDATE users SET role = 'admin' WHERE id = $1", user_id
+                )
+            await connection.execute(
+                "DELETE FROM user_guild_access WHERE user_id = $1 AND source = 'discord'",
+                user_id,
+            )
+            for guild_id in guild_ids:
+                await connection.execute(
+                    "INSERT INTO user_guild_access (user_id, guild_id, source) "
+                    "VALUES ($1, $2, 'discord') ON CONFLICT DO NOTHING",
+                    user_id,
+                    guild_id,
+                )
+        return "ok"
+
+    async def unlink_discord(self, user_id: int) -> bool:
+        """Detach Discord; refused when the account has no password (would lock it out)."""
+        async with self.pool.acquire() as connection, connection.transaction():
+            row = await connection.fetchrow(
+                "SELECT password_hash IS NOT NULL AS has_password FROM users "
+                "WHERE id = $1 FOR UPDATE",
+                user_id,
+            )
+            if row is None or not row["has_password"]:
+                return False
+            await connection.execute(
+                "UPDATE users SET discord_id = NULL WHERE id = $1", user_id
+            )
+            await connection.execute(
+                "DELETE FROM user_guild_access WHERE user_id = $1 AND source = 'discord'",
+                user_id,
+            )
+        return True

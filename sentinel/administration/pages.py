@@ -192,8 +192,8 @@ def shell(page: Page, title: str, body: str, active: str, script: str = "") -> s
 <header class="nav"><div class="nav-in"><a class="brand" href="/dashboard"><img class="mark" src="/static/logo.png" alt="" width="34" height="34">SENTINEL</a>
 <nav class="nav-links"><a href="/dashboard" class="{"on" if active == "servers" else ""}">Servers</a>{admin}
 <a href="https://discord.gg/wT2kntxzqs" target="_blank" rel="noopener noreferrer">Community</a></nav>
-<div class="nav-right"><div class="who"><span class="av">{esc(page.username[:1].upper())}</span>
-<span class="n">{esc(page.username)}</span>
+<div class="nav-right"><div class="who"><a href="/account" style="display:flex;align-items:center;gap:9px" title="Account"><span class="av">{esc(page.username[:1].upper())}</span>
+<span class="n">{esc(page.username)}</span></a>
 <form method="post" action="/logout" style="margin:0"><input type="hidden" name="csrf_token" value="{esc(page.csrf)}">
 <button type="submit">Sign out</button></form></div></div></div></header>
 <main class="wrap">{body}</main><script>{script}</script></body></html>"""
@@ -308,3 +308,39 @@ def detail(page: Page, data: DetailData) -> str:
 <tbody>{rows}</tbody></table></div></section>
 <div class="sys"><span>Host CPU<b>{esc(s["cpu_percent"])}%</b></span><span>Memory<b>{esc(s["memory_percent"])}%</b></span>
 <span>Disk<b>{esc(s["disk_percent"])}%</b></span><span>Connected to<b>{page.connected} server(s)</b></span></div>"""
+
+
+def account(page: Page, info: dict, message: tuple[str, str] | None, discord_enabled: bool) -> str:
+    csrf = f'<input type="hidden" name="csrf_token" value="{esc(page.csrf)}">'
+    note = ""
+    if message:
+        kind, text = message
+        style = "" if kind == "ok" else ' style="border-color:#6b2a2a;background:#2a1010;color:#ff8d8d"'
+        note = f'<div class="notice"{style}>{esc(text)}</div>'
+    linked = bool(info.get("discord_id"))
+    if not discord_enabled:
+        action = '<p class="sub">Discord login is not configured on this deployment.</p>'
+    elif linked:
+        unlink = (
+            f'<form method="post" action="/account/discord/unlink" style="margin:0">{csrf}'
+            '<button class="toggle" type="submit">Unlink Discord</button></form>'
+            if info.get("has_password")
+            else '<p class="sub">This account has no password, so Discord is its only way in.</p>'
+        )
+        action = (
+            f'<p class="sub">Linked (Discord ID {esc(info["discord_id"])}). Signing in with Discord '
+            f"or your password opens this same account. Servers are re-synced each time you sign in with Discord.</p>"
+            f'<div style="display:flex;gap:12px;margin-top:16px;flex-wrap:wrap"><a class="toggle on" href="/auth/discord/link">Re-sync servers</a>{unlink}</div>'
+        )
+    else:
+        action = (
+            '<p class="sub">Link your Discord account so Sentinel knows who you are and shows every server '
+            "you manage where the bot is installed.</p>"
+            '<div style="margin-top:16px"><a class="primary" style="display:inline-block;text-decoration:none" '
+            'href="/auth/discord/link">Link Discord</a></div>'
+        )
+    return f"""<div class="crumb"><a href="/dashboard">All servers</a><span>/</span><span>Account</span></div>{note}
+<div class="hero"><div><span class="eyebrow">Your account</span><h1>{esc(info.get("username", page.username))}</h1>
+<p class="sub">Role: {esc(info.get("role", "user"))}</p></div></div>
+<div class="sec"><div><span class="eyebrow">Connections</span><h2>Discord</h2></div></div>
+<section class="panel"><div style="padding:22px">{action}</div></section>"""

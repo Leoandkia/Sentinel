@@ -83,6 +83,35 @@ class AccountStoreTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(owner.role, "admin")
         self.assertNotEqual(owner.username, user.username)
 
+    async def test_linking_merges_discord_only_account_and_keeps_one_login(self) -> None:
+        discord_only = await self.store.login_with_discord(900, "dd", frozenset({1}), True)
+        mine = await self.store.create_user("mine", "my-long-password!", "user")
+
+        self.assertEqual(await self.store.link_discord(mine.id, 900, frozenset({2})), "ok")
+
+        account = await self.store.get_account(mine.id)
+        self.assertEqual((account["discord_id"], account["role"]), (900, "admin"))
+        self.assertIsNone(await self.store.get_account(discord_only.id))
+        session = await self.store.get_session(await self.store.create_session(mine))
+        self.assertTrue(session.can_access(1234))  # admin now
+        again = await self.store.login_with_discord(900, "dd", frozenset({2}))
+        self.assertEqual(again.id, mine.id)
+
+    async def test_cannot_link_discord_owned_by_account_with_password(self) -> None:
+        first = await self.store.create_user("first", "first-long-password")
+        second = await self.store.create_user("second", "second-long-password")
+        self.assertEqual(await self.store.link_discord(first.id, 901, frozenset()), "ok")
+        self.assertEqual(await self.store.link_discord(second.id, 901, frozenset()), "taken")
+
+    async def test_unlink_requires_password_and_drops_discord_servers(self) -> None:
+        user = await self.store.create_user("user1", "u1-long-password-x", "user", (7,))
+        await self.store.link_discord(user.id, 902, frozenset({8}))
+        self.assertTrue(await self.store.unlink_discord(user.id))
+        session = await self.store.get_session(await self.store.create_session(user))
+        self.assertEqual(session.guild_ids, frozenset({7}))  # manual grant kept
+        passwordless = await self.store.login_with_discord(903, "po", frozenset())
+        self.assertFalse(await self.store.unlink_discord(passwordless.id))
+
     async def test_admin_sees_all_and_short_passwords_rejected(self) -> None:
         admin = await self.store.create_user("root", "another-long-pass", "admin")
         session = await self.store.get_session(await self.store.create_session(admin))

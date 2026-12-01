@@ -295,6 +295,13 @@ class DiscordLoginTests(unittest.IsolatedAsyncioTestCase):
             async def create_session(self, user):
                 return "token"
 
+            async def get_session(self, token):
+                return Session(User(9, "me", "user"), "csrf-ok", frozenset())
+
+            async def link_discord(self, user_id, discord_id, guild_ids, is_owner):
+                self.calls.append(("link", user_id, discord_id, set(guild_ids)))
+                return "ok"
+
         self.accounts = Accounts()
         settings = SimpleNamespace(
             discord_client_id="123",
@@ -340,4 +347,20 @@ class DiscordLoginTests(unittest.IsolatedAsyncioTestCase):
             response = await self._endpoint("/auth/discord/callback")(request, "code", "good")
         self.assertEqual(response.status_code, 303)
         self.assertEqual(self.accounts.calls, [(77, {10}, False)])
+
+    async def test_link_flow_attaches_discord_to_signed_in_user(self) -> None:
+        from sentinel.accounts.discord_oauth import DiscordIdentity
+
+        request = _form_request("/auth/discord/callback", {})
+        request.scope["headers"].append(
+            (b"cookie", b"__Host-sentinel_oauth_state=link.good; __Host-sentinel_session=tok")
+        )
+        identity = DiscordIdentity(77, "me", frozenset({10, 999}))
+        with patch(
+            "sentinel.administration.dashboard.discord_oauth.fetch_identity",
+            AsyncMock(return_value=identity),
+        ):
+            response = await self._endpoint("/auth/discord/callback")(request, "code", "link.good")
+        self.assertEqual(response.headers["location"], "/account?linked=1")
+        self.assertEqual(self.accounts.calls, [("link", 9, 77, {10})])
 

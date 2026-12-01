@@ -276,6 +276,23 @@ def create_dashboard_app(
         )
         return response
 
+    @app.get("/auth/discord/link")
+    async def discord_link(_: Session = Depends(authenticate)) -> RedirectResponse:
+        if not discord_enabled:
+            raise HTTPException(status_code=404, detail="Discord login is not configured")
+        state = "link." + secrets.token_urlsafe(24)
+        response = RedirectResponse(
+            discord_oauth.authorize_url(
+                settings.discord_client_id, settings.discord_redirect_uri, state
+            ),
+            status_code=status.HTTP_303_SEE_OTHER,
+        )
+        response.set_cookie(
+            OAUTH_STATE_COOKIE, state, max_age=600, path="/",
+            secure=True, httponly=True, samesite="lax",
+        )
+        return response
+
     @app.get("/auth/discord/callback")
     async def discord_callback(
         request: Request,
@@ -312,6 +329,23 @@ def create_dashboard_app(
             return response
         bot_guilds = {item.id for item in bot.guilds}
         is_owner = getattr(settings, "owner_user_id", None) == identity.id
+        if expected.startswith("link."):
+            token = request.cookies.get(SESSION_COOKIE)
+            session = await accounts.get_session(token) if token else None
+            if session is None:
+                return RedirectResponse("/login", status_code=status.HTTP_303_SEE_OTHER)
+            outcome = await accounts.link_discord(
+                session.user.id,
+                identity.id,
+                frozenset(identity.managed_guild_ids & bot_guilds),
+                is_owner,
+            )
+            response = RedirectResponse(
+                "/account?linked=1" if outcome == "ok" else "/account?linked=taken",
+                status_code=status.HTTP_303_SEE_OTHER,
+            )
+            response.delete_cookie(OAUTH_STATE_COOKIE, path="/", secure=True, httponly=True, samesite="lax")
+            return response
         user = await accounts.login_with_discord(
             identity.id,
             identity.username,
@@ -325,6 +359,53 @@ def create_dashboard_app(
         response = await start_session(user)
         response.delete_cookie(OAUTH_STATE_COOKIE, path="/", secure=True, httponly=True, samesite="lax")
         return response
+
+    @app.get("/account", response_class=HTMLResponse)
+    async def account_page(
+        session: Session = Depends(authenticate),
+        linked: str | None = Query(default=None),
+    ) -> HTMLResponse:
+        info = await accounts.get_account(session.user.id)
+        messages = {
+            "1": ("ok", "Discord linked. Your servers were synced."),
+            "taken": (
+                "error",
+                "That Discord account already belongs to another Sentinel account that has a password.",
+            ),
+            "unlinked": ("ok", "Discord unlinked."),
+            "nopassword": (
+                "error",
+                "Set a password before unlinking, or you would be locked out.",
+            ),
+        }
+        page = pages.Page(
+            username=session.user.username,
+            csrf=session.csrf_token,
+            is_admin=session.user.is_admin,
+            system={},
+            connected=0,
+        )
+        return HTMLResponse(
+            pages.shell(
+                page,
+                "Account",
+                pages.account(page, info or {}, messages.get(linked or ""), discord_enabled),
+                "account",
+            ),
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.post("/account/discord/unlink")
+    async def unlink_discord(
+        request: Request, session: Session = Depends(authenticate)
+    ) -> RedirectResponse:
+        require_same_origin(request)
+        require_csrf(session, await parse_form(request))
+        done = await accounts.unlink_discord(session.user.id)
+        return RedirectResponse(
+            "/account?linked=" + ("unlinked" if done else "nopassword"),
+            status_code=status.HTTP_303_SEE_OTHER,
+        )
 
     @app.get("/register", response_class=HTMLResponse)
     async def register_form() -> Response:
