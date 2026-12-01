@@ -5,6 +5,7 @@ import hmac
 import html
 import logging
 import secrets
+from pathlib import Path
 from contextlib import asynccontextmanager
 from typing import AsyncIterator, Protocol
 from urllib.parse import parse_qs, urlsplit
@@ -12,7 +13,7 @@ from urllib.parse import parse_qs, urlsplit
 import discord
 import uvicorn
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
-from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 
 from config import Settings
 from sentinel.accounts import discord_oauth
@@ -23,6 +24,7 @@ from sentinel.logging.categories import LOG_CATEGORIES
 from sentinel.monitoring.system import system_snapshot
 from sentinel.security.auth import DashboardLoginLimiter
 
+STATIC_DIRECTORY = Path(__file__).parent / "static"
 SESSION_COOKIE = "__Host-sentinel_session"
 OAUTH_STATE_COOKIE = "__Host-sentinel_oauth_state"
 _DISCORD_BUTTON = (
@@ -81,13 +83,13 @@ def _channel_options(
 
 
 _AUTH_STYLE = """:root{color-scheme:dark}*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;
-place-items:center;background:#090d15;color:#e9eef7;font:15px system-ui,sans-serif}
-form{width:min(380px,92vw);background:#101722;border:1px solid #222e3d;border-radius:14px;padding:28px}
-h1{font-size:22px;margin:0 0 20px}label{display:flex;flex-direction:column;gap:7px;color:#aab6c8;
-font-size:12px;margin-bottom:15px}input{background:#0c131d;color:#e5edf8;border:1px solid #222e3d;
-border-radius:8px;padding:11px;font:inherit}button{width:100%;background:#65e6b1;border:0;border-radius:8px;
-padding:11px;color:#08140f;font-weight:750;cursor:pointer}.error{color:#ff8792;margin:0 0 15px;font-size:13px}
-.discord{display:block;text-align:center;background:#5865f2;color:#fff;border-radius:8px;padding:11px;font-weight:750;text-decoration:none;margin-bottom:6px}.alt{margin:18px 0 0;text-align:center;font-size:13px;color:#8793a6}.alt a{color:#65e6b1}"""
+place-items:center;background:#080706;color:#f4efe6;font:15px system-ui,sans-serif}
+form{width:min(380px,92vw);background:#100e0b;border:1px solid #3a3020;border-radius:14px;padding:28px}
+h1{font-size:22px;margin:0 0 20px}label{display:flex;flex-direction:column;gap:7px;color:#a39a88;
+font-size:12px;margin-bottom:15px}input{background:#080706;color:#f4efe6;border:1px solid #3a3020;
+border-radius:8px;padding:11px;font:inherit}button{width:100%;background:#e8b84a;border:0;border-radius:8px;
+padding:11px;color:#140e03;font-weight:750;cursor:pointer}.error{color:#ff8792;margin:0 0 15px;font-size:13px}
+.discord{display:block;text-align:center;background:#5865f2;color:#fff;border-radius:8px;padding:11px;font-weight:750;text-decoration:none;margin-bottom:6px}.alt{margin:18px 0 0;text-align:center;font-size:13px;color:#a39a88}.alt a{color:#e8b84a}"""
 
 
 def _auth_page(
@@ -98,8 +100,8 @@ def _auth_page(
         f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport"
 content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark">
-<title>{title} · Sentinel</title><style>{_AUTH_STYLE}</style></head><body>
-<form method="post" action="{action}"><h1>{title}</h1>{notice}{_DISCORD_BUTTON if discord else ''}{fields}
+<title>{title} · Sentinel</title><link rel="icon" href="/static/favicon.png"><style>{_AUTH_STYLE}</style></head><body>
+<form method="post" action="{action}"><img src="/static/logo.png" alt="Sentinel" width="64" height="64" style="display:block;margin:0 auto 14px;border-radius:16px;box-shadow:0 0 0 1px #e8b84a55,0 8px 30px #e8b84a33"><h1 style="text-align:center">{title}</h1>{notice}{_DISCORD_BUTTON if discord else ''}{fields}
 <button type="submit">{button}</button><p class="alt">{alt}</p></form></body></html>""",
         headers={"Cache-Control": "no-store"},
     )
@@ -206,6 +208,16 @@ def create_dashboard_app(
     @app.get("/health")
     async def health() -> dict[str, str]:
         return {"status": "ok"}
+
+    @app.get("/static/{name}")
+    async def static_file(name: str) -> FileResponse:
+        if name not in {"logo.png", "favicon.png"}:
+            raise HTTPException(status_code=404)
+        return FileResponse(
+            STATIC_DIRECTORY / name,
+            media_type="image/png",
+            headers={"Cache-Control": "public, max-age=86400"},
+        )
 
     @app.get("/login", response_class=HTMLResponse)
     async def login_form() -> HTMLResponse:
@@ -409,9 +421,9 @@ def create_dashboard_app(
             )
         return HTMLResponse(
             "<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='color-scheme' "
-            "content='dark'><title>Users · Sentinel</title><style>body{background:#090d15;color:#e9eef7;"
-            "font:14px system-ui;margin:40px}td,th{padding:10px 14px;border-bottom:1px solid #222e3d;"
-            "text-align:left}a{color:#65e6b1}select,button{font:inherit}</style></head><body>"
+            "content='dark'><title>Users · Sentinel</title><style>body{background:#080706;color:#f4efe6;"
+            "font:14px system-ui;margin:40px}td,th{padding:10px 14px;border-bottom:1px solid #3a3020;"
+            "text-align:left}a{color:#e8b84a}select,button{font:inherit}</style></head><body>"
             "<p><a href='/dashboard'>&larr; Dashboard</a></p><h1>Users</h1><table><tr><th>User</th>"
             "<th>Role</th><th>Servers</th></tr>" + rows + "</table></body></html>",
             headers={"Cache-Control": "no-store"},
@@ -442,34 +454,33 @@ def create_dashboard_app(
             """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport"
 content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark">
-<meta name="description" content="Sentinel is a free Discord security and moderation bot.">
+<link rel="icon" href="/static/favicon.png"><meta name="description" content="Sentinel is a free Discord security and moderation bot.">
 <title>Sentinel · Discord security</title>
 <style>
-:root{color-scheme:dark;--bg:#090d15;--surface:#101722;--border:#222e3d;
---text:#e9eef7;--muted:#9aa7ba;--accent:#65e6b1;--blue:#6ea8fe}
-*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 75% 15%,#122438 0,transparent 36%),
+:root{color-scheme:dark;--bg:#080706;--surface:#100e0b;--border:#3a3020;
+--text:#f4efe6;--muted:#a39a88;--accent:#e8b84a;--blue:#c8923a}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 75% 15%,#2a2110 0,transparent 36%),
 var(--bg);color:var(--text);font:15px system-ui,-apple-system,"Segoe UI",sans-serif}
 a{color:inherit;text-decoration:none}.shell{max-width:1180px;margin:auto;padding:0 26px}
 header{height:78px;border-bottom:1px solid #ffffff12}.nav{height:100%;display:flex;align-items:center;
 justify-content:space-between}.brand{display:flex;gap:11px;align-items:center;font-weight:800;letter-spacing:.7px}
-.mark{width:37px;height:37px;border-radius:12px;background:linear-gradient(145deg,var(--accent),#438bff);
-display:grid;place-items:center;color:#07120f;font-size:20px}.nav-links{display:flex;gap:23px;align-items:center;
+.mark{width:37px;height:37px;border-radius:12px;object-fit:cover}.nav-links{display:flex;gap:23px;align-items:center;
 font-size:13px;color:var(--muted)}.nav-links a:hover{color:var(--text)}
 .button{display:inline-flex;align-items:center;justify-content:center;gap:9px;padding:12px 17px;
-border-radius:9px;background:var(--accent);color:#08140f;font-weight:750;transition:filter .15s,transform .15s}
-.button:hover{filter:brightness(1.09);transform:translateY(-1px)}.button.secondary{background:#152231;
-color:#dce7f5;border:1px solid var(--border)}.hero{padding:105px 0 79px;max-width:810px}
+border-radius:9px;background:var(--accent);color:#140e03;font-weight:750;transition:filter .15s,transform .15s}
+.button:hover{filter:brightness(1.09);transform:translateY(-1px)}.button.secondary{background:#1f1a13;
+color:#f4efe6;border:1px solid var(--border)}.hero{padding:105px 0 79px;max-width:810px}
 .eyebrow{color:var(--accent);font-size:11px;font-weight:800;letter-spacing:1.9px}
 h1{font-size:clamp(43px,8vw,78px);line-height:1.02;letter-spacing:-3.8px;margin:18px 0 21px}
 .hero p{font-size:18px;line-height:1.7;color:var(--muted);max-width:670px;margin:0 0 28px}
 .actions{display:flex;flex-wrap:wrap;gap:12px}.section-title{font-size:24px;letter-spacing:-.6px;margin:0 0 8px}
 .section-intro{color:var(--muted);line-height:1.6;margin:0 0 24px}.features{display:grid;
 grid-template-columns:repeat(4,minmax(0,1fr));gap:13px;margin:0 0 80px}
-.feature{border:1px solid var(--border);border-radius:13px;padding:20px;background:#101722cf;min-height:170px}
+.feature{border:1px solid var(--border);border-radius:13px;padding:20px;background:#100e0bcf;min-height:170px}
 .icon{height:34px;width:34px;display:grid;place-items:center;border-radius:10px;color:var(--accent);
-background:#14271f;margin-bottom:16px;font-weight:850}.feature h3{font-size:14px;margin:0 0 8px}
+background:#2a2110;margin-bottom:16px;font-weight:850}.feature h3{font-size:14px;margin:0 0 8px}
 .feature p{font-size:12px;color:var(--muted);line-height:1.6;margin:0}
-.callout{border:1px solid #2a473f;border-radius:16px;padding:28px 30px;background:linear-gradient(100deg,#11231f,#101722);
+.callout{border:1px solid #6b5424;border-radius:16px;padding:28px 30px;background:linear-gradient(100deg,#2a2110,#100e0b);
 display:flex;align-items:center;justify-content:space-between;gap:20px;margin:0 0 70px}
 .callout h2{margin:0 0 8px;font-size:21px}.callout p{margin:0;color:var(--muted);font-size:13px;line-height:1.5}
 footer{border-top:1px solid #ffffff12;padding:22px 0 30px;color:#8592a5;font-size:12px}
@@ -480,7 +491,7 @@ footer .shell{display:flex;justify-content:space-between;gap:16px}
 h1{letter-spacing:-2.3px}.hero p{font-size:16px}.features{grid-template-columns:1fr;margin-bottom:55px}
 .feature{min-height:0}.hero{padding:65px 0 58px}footer .shell{flex-direction:column}}
 </style></head>
-<body><header><div class="shell nav"><a class="brand" href="/"><span class="mark">S</span>
+<body><header><div class="shell nav"><a class="brand" href="/"><img class="mark" src="/static/logo.png" alt="" width="37" height="37">
 <span>SENTINEL</span></a><nav class="nav-links"><a class="community-link"
 href="https://discord.gg/wT2kntxzqs" target="_blank" rel="noopener noreferrer">Community</a>
 <a href="/dashboard">Dashboard <span aria-hidden="true">↗</span></a></nav></div></header>
