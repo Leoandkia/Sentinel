@@ -42,7 +42,7 @@ the authenticated live dashboard.
 
 ## Publish the static website
 
-The GitHub Pages workflow deploys the root `index.html`, `terms.html`, and
-`privacy.html` files. In the repository settings, enable **Pages > Deploy from
-a branch**, select `main`, and choose the root folder. The workflow also runs
+The GitHub Pages workflow deploys the repository, including `index.html`,
+`terms.html`, `privacy.html`, and the shared `styles.css` stylesheet. In the
+repository settings, enable **Pages > GitHub Actions**. The workflow runs
 automatically on pushes to `main`.

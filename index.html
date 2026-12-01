@@ -1,57 +1,158 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Sentinel – Security Bot</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=IBM+Plex+Sans:wght@400;500&display=swap" rel="stylesheet">
-<style>
-:root{--bg:#f3f5f7;--surface:#fff;--ink:#14202b;--muted:#566574;--line:#cfd7de;--accent:#0b6e6e;--accent-ink:#fff;
-box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
-@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0e161d;--surface:#16212b;--ink:#e6edf3;--muted:#9aabba;--line:#2a3a48;--accent:#4fd1c5;--accent-ink:#06201e;color-scheme:dark}}
-:root[data-theme="dark"]{--bg:#0e161d;--surface:#16212b;--ink:#e6edf3;--muted:#9aabba;--line:#2a3a48;--accent:#4fd1c5;--accent-ink:#06201e;color-scheme:dark}
-html{scroll-padding-top:calc(env(safe-area-inset-top,0px) + 4.5rem);scroll-behavior:smooth}
-*,*::before,*::after{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--ink);font:400 1rem/1.65 "IBM Plex Sans",system-ui,sans-serif}
-h1,h2,h3{font-family:"Space Grotesk",system-ui,sans-serif;line-height:1.15;margin:0 0 .6em}
-a{color:var(--accent)}
-a:focus-visible,button:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
-header{position:sticky;top:env(safe-area-inset-top,0px);background:var(--bg);border-bottom:1px solid var(--line);z-index:5}
-body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset-top,0px);background:var(--bg);z-index:10}
-nav{max-width:860px;margin:0 auto;padding:.8rem 1.25rem;display:flex;gap:1.25rem;align-items:center;flex-wrap:wrap}
-nav .brand{font:700 1.15rem "Space Grotesk",sans-serif;color:var(--ink);text-decoration:none;margin-right:auto}
-nav a{color:var(--muted);text-decoration:none}nav a:hover{color:var(--ink)}
-main{max-width:860px;margin:0 auto;padding:0 1.25rem 4rem}
-.hero{padding:4.5rem 0 3rem}
-.hero h1{font-size:clamp(2.4rem,7vw,4.2rem);max-width:14ch}
-.hero p{max-width:52ch;color:var(--muted);font-size:1.15rem}
-.btn{display:inline-block;background:var(--accent);color:var(--accent-ink);padding:.75rem 1.4rem;border-radius:6px;text-decoration:none;font-weight:500;margin:.5rem .5rem 0 0}
-.btn.alt{background:transparent;color:var(--ink);border:1px solid var(--line)}
-.features{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:2rem;padding:2rem 0 3rem;border-top:1px solid var(--line)}
-.features h3{font-size:1.1rem}.features p{margin:0;color:var(--muted)}
-section.doc{border-top:1px solid var(--line);padding:3rem 0 1rem;max-width:68ch}
-section.doc h2{font-size:2rem}
-section.doc h3{font-size:1.15rem;margin-top:2em}
-.meta{color:var(--muted);font-size:.92rem}
-.note{background:var(--surface);border:1px solid var(--line);border-left:4px solid var(--accent);padding:.8rem 1rem;margin:1.2rem 0;font-size:.92rem}
-footer{border-top:1px solid var(--line);padding:1.5rem 1.25rem;text-align:center;color:var(--muted);font-size:.9rem}
-@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
-</style>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#07110f">
+  <meta name="description" content="Sentinel helps Discord communities detect raids, spam, malicious links, and suspicious accounts with security rules you control.">
+  <title>Sentinel — Discord security, under control</title>
+  <link rel="stylesheet" href="styles.css">
 </head>
-<body><header><nav aria-label="Main"><a class="brand" href="index.html">Sentinel</a><a href="index.html#features">Features</a><a href="terms.html">Terms of Service</a><a href="privacy.html">Privacy Policy</a><a href="index.html#contact">Contact</a></nav></header><main id="top"><div class="hero">
-<h1>Security that watches your server so you don’t have to.</h1>
-<p>Sentinel detects raids, spam, malicious links and suspicious accounts, then acts on them automatically with rules you control.</p>
-<a class="btn" href="#">Add to your server</a><a class="btn alt" href="#">View on GitHub</a>
-</div>
+<body>
+  <header class="site-header">
+    <nav class="nav-wrap" aria-label="Main navigation">
+      <a class="brand" href="index.html" aria-label="Sentinel home">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none"><path d="M12 2.75 19 5.5v5.7c0 4.55-2.85 8.18-7 10.05-4.15-1.87-7-5.5-7-10.05V5.5l7-2.75Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="m8.8 12.1 2.1 2.1 4.4-4.7" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </span>
+        Sentinel
+      </a>
+      <div class="nav-links">
+        <a class="nav-optional" href="#protection">Protection</a>
+        <a class="nav-optional" href="#how-it-works">How it works</a>
+        <a class="nav-optional" href="terms.html">Terms</a>
+        <a class="nav-optional" href="privacy.html">Privacy</a>
+        <a class="nav-button" href="https://discord.gg/jTTJFufGbw" target="_blank" rel="noopener noreferrer">Get support <span aria-hidden="true">↗</span></a>
+      </div>
+    </nav>
+  </header>
 
-<div class="features" id="features">
-<div><h3>Threat detection</h3><p>Flags phishing links, scam messages, mass-join raids and spam floods in real time.</p></div>
-<div><h3>Automatic response</h3><p>Delete, mute, kick or ban based on rules you set, with every action logged.</p></div>
-<div><h3>Audit logs</h3><p>See what was flagged, what was done and why, so moderators can review and reverse it.</p></div>
-</div>
+  <main>
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="hero-inner">
+        <div class="hero-copy">
+          <span class="eyebrow">Discord security, under control</span>
+          <h1 id="hero-title">A safer server starts with <span>Sentinel.</span></h1>
+          <p>Catch raids, spam, malicious links, and suspicious accounts—with moderation responses shaped by rules you control.</p>
+          <div class="button-row">
+            <a class="button" href="https://discord.gg/jTTJFufGbw" target="_blank" rel="noopener noreferrer">
+              Talk to us on Discord
+              <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </a>
+            <a class="button button-secondary" href="https://github.com/Leoandkia/Sentinel/blob/main/sentinel/administration/templates/dashboard.html" target="_blank" rel="noopener noreferrer">View dashboard code on GitHub <span aria-hidden="true">↗</span></a>
+          </div>
+          <p class="hero-note">Questions or need help getting started? Our support community is the place to begin.</p>
+        </div>
 
-<section class="doc" id="contact">
-<h2>Contact</h2>
-<p>Email: <a href="mailto:contact@example.com">contact@example.com</a><br>Support server: [INVITE LINK]<br>Source code: [GITHUB URL]</p>
-</section></main><footer>© 2026 Sentinel Labs. Sentinel is not affiliated with or endorsed by any platform it runs on.</footer></body></html>
+        <div class="security-panel" aria-label="Illustrative Sentinel security event">
+          <div class="panel-top">
+            <div class="panel-title">
+              <span class="brand-mark" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none"><path d="M12 2.75 19 5.5v5.7c0 4.55-2.85 8.18-7 10.05-4.15-1.87-7-5.5-7-10.05V5.5l7-2.75Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="m8.8 12.1 2.1 2.1 4.4-4.7" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </span>
+              Sentinel activity
+            </div>
+            <span class="panel-label">Example event</span>
+          </div>
+          <div class="panel-body">
+            <div class="panel-event">
+              <div class="event-heading">
+                <span class="event-tag">Security alert</span>
+                <span class="event-severity">Needs review</span>
+              </div>
+              <div class="event-message">
+                <span class="event-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none"><path d="M10 13.5a4.5 4.5 0 0 0 6.36 0l3-3A4.5 4.5 0 0 0 13 4.14l-1.72 1.72M14 10.5a4.5 4.5 0 0 0-6.36 0l-3 3A4.5 4.5 0 0 0 11 19.86l1.72-1.72" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+                </span>
+                <div>
+                  <strong>Suspicious link detected</strong>
+                  <span>Flagged for moderator review</span>
+                </div>
+              </div>
+              <div class="event-action">
+                <span>Configured response</span>
+                <strong>Apply your server rules</strong>
+              </div>
+            </div>
+          </div>
+          <div class="panel-foot">
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 2.75 19 5.5v5.7c0 4.55-2.85 8.18-7 10.05-4.15-1.87-7-5.5-7-10.05V5.5l7-2.75Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
+            Example only — actual actions depend on your configuration.
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section-wrap" id="protection" aria-labelledby="protection-title">
+      <div class="section-heading">
+        <span class="eyebrow">Protection that fits your community</span>
+        <h2 id="protection-title">Stay ahead of the noise.</h2>
+        <p>Sentinel helps moderators spot common threats and respond consistently, without taking control away from your team.</p>
+      </div>
+      <div class="feature-grid">
+        <article class="feature-card">
+          <span class="feature-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M12 3 3.5 18h17L12 3Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M12 9v4m0 3h.01" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span>
+          <h3>Threat detection</h3>
+          <p>Identify raid patterns, spam floods, phishing links, scams, and suspicious accounts.</p>
+        </article>
+        <article class="feature-card">
+          <span class="feature-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M12 3v3m0 12v3M3 12h3m12 0h3M5.64 5.64l2.12 2.12m8.48 8.48 2.12 2.12m0-12.72-2.12 2.12m-8.48 8.48-2.12 2.12" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="12" cy="12" r="4" stroke="currentColor" stroke-width="1.7"/></svg></span>
+          <h3>Rules you control</h3>
+          <p>Configure moderation responses for your community, from removing content to restricting accounts.</p>
+        </article>
+        <article class="feature-card">
+          <span class="feature-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M7 3.75h7l4 4v12.5H7a2 2 0 0 1-2-2v-12.5a2 2 0 0 1 2-2Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M14 3.75v4h4m-9 4h6m-6 4h6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+          <h3>Reviewable audit logs</h3>
+          <p>Keep a record of what was flagged, what action was taken, and why moderators can review it.</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="approach" id="how-it-works" aria-labelledby="approach-title">
+      <div class="section-wrap">
+        <div class="section-heading">
+          <span class="eyebrow">Built for human moderators</span>
+          <h2 id="approach-title">Clear signals. Your call.</h2>
+          <p>Automated tools work best when your team stays in charge. Sentinel is designed to support moderation—not replace it.</p>
+        </div>
+        <div class="steps">
+          <article class="step">
+            <h3>Watch for risk</h3>
+            <p>Sentinel monitors activity for patterns associated with spam, raids, malicious links, and suspicious accounts.</p>
+          </article>
+          <article class="step">
+            <h3>Apply your settings</h3>
+            <p>Responses follow the moderation rules configured for your server.</p>
+          </article>
+          <article class="step">
+            <h3>Review the record</h3>
+            <p>Use audit information to understand what happened and guide your team’s next steps.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section-wrap" id="contact" aria-labelledby="contact-title">
+      <div class="cta-panel">
+        <div>
+          <span class="eyebrow">Start a conversation</span>
+          <h2 id="contact-title">Let’s make your server safer.</h2>
+          <p>Visit the Sentinel support community for help, questions, and updates.</p>
+        </div>
+        <a class="button" href="https://discord.gg/jTTJFufGbw" target="_blank" rel="noopener noreferrer">Join the support server <span aria-hidden="true">↗</span></a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <p>© 2026 Sentinel Labs. Not affiliated with or endorsed by Discord.</p>
+      <nav class="footer-links" aria-label="Footer navigation">
+        <a href="https://github.com/Leoandkia/Sentinel" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a href="terms.html">Terms</a>
+        <a href="privacy.html">Privacy</a>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>
