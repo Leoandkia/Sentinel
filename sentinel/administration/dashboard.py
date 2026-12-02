@@ -31,6 +31,7 @@ from sentinel.database.manager import Database
 from sentinel.logging.categories import LOG_CATEGORIES
 from sentinel.monitoring.system import system_snapshot
 from sentinel.security.auth import DashboardLoginLimiter
+from sentinel.staff import rbac
 from sentinel.staff.store import StaffStore, derive_pepper
 
 STATIC_DIRECTORY = Path(__file__).parent / "static"
@@ -735,8 +736,17 @@ rel="noopener noreferrer">Join the Discord</a></div></section>
             system=system_snapshot(),
             connected=len(guilds),
         )
-        if staff is not None and await staff.get_profile(session.user.id):
+        profile = await staff.get_profile(session.user.id) if staff is not None else None
+        if profile:
             page.extra["staff"] = True
+            page.extra["position"] = str(profile["position"]).replace("_", " ").title()
+            page.extra["unread"] = await staff.unread_count(session.user.id)
+            if rbac.is_ownership(profile["position"]):
+                page.extra["open_incidents"] = (await staff.counts())["open_incidents"]
+
+        async def protection_summary(gid: int) -> tuple[int, int]:
+            states = [await bot.protection_enabled(gid, f) for f in _PROTECTION_LABELS]
+            return sum(1 for x in states if x), len(states)
         headers = {"Cache-Control": "no-store"}
         if guild_id is None:
             servers = [
@@ -745,6 +755,7 @@ rel="noopener noreferrer">Join the Discord</a></div></section>
                     str(guild.name),
                     guild.member_count or 0,
                     _icon_url(guild),
+                    *await protection_summary(guild.id),
                 )
                 for guild in guilds
             ]

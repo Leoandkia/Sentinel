@@ -19,6 +19,8 @@ class ServerCard:
     name: str
     members: int
     icon_url: str | None = None
+    protected: int = 0
+    total: int = 0
 
 
 @dataclass
@@ -312,6 +314,30 @@ border-radius:16px;background:#2a2110;color:var(--a);font-size:21px}
   .rail small{display:none}
   .card{min-height:142px}
 }
+.staff-link{border-color:#6b542455!important;color:var(--a)!important}
+.nav-badge{margin-left:auto;min-width:20px;padding:1px 7px;border-radius:99px;background:var(--red);color:#1a0508;font-size:10px;font-weight:800;text-align:center}
+.top-right{display:flex;align-items:center;gap:16px}
+.top-staff{display:inline-flex;align-items:center;gap:8px;padding:7px 14px;border-radius:999px;background:var(--grad);color:#140e03;
+font-size:12px;font-weight:800;box-shadow:0 6px 20px #e8b84a2a;transition:.15s}.top-staff:hover{filter:brightness(1.1);transform:translateY(-1px)}
+.top-staff .nav-badge{margin:0;background:#140e03;color:var(--a)}
+.staff-banner{display:flex;align-items:center;justify-content:space-between;gap:20px;flex-wrap:wrap;margin:0 0 28px;padding:20px 24px;
+border:1px solid #a07a3166;border-radius:18px;background:radial-gradient(ellipse at 100% 0,#e8b84a2a,transparent 55%),linear-gradient(110deg,#1d1709,#110f0b)}
+.staff-banner h2{margin:4px 0 4px;font-size:19px;letter-spacing:-.02em}.staff-banner p{margin:0;color:var(--mut);font-size:13px}
+.staff-banner .btn{display:inline-flex;align-items:center;gap:8px;padding:12px 20px;border-radius:11px;background:var(--grad);color:#140e03;font-weight:800;
+box-shadow:0 8px 26px #e8b84a22;transition:.15s}.staff-banner .btn:hover{filter:brightness(1.08);transform:translateY(-1px)}
+.pills{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}.pill{padding:4px 11px;border:1px solid var(--line2);border-radius:999px;font-size:11px;font-weight:700;color:#d4cbb8;background:#08070666}
+.pill.warn{border-color:#7a2f35;color:var(--red);background:#2a1114}
+.quick{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin:0 0 36px}
+.quick a{display:flex;align-items:center;gap:12px;padding:14px 16px;border:1px solid var(--line);border-radius:14px;background:linear-gradient(145deg,#171410,#100e0b);transition:.16s}
+.quick a:hover{border-color:#a07a3166;transform:translateY(-2px)}
+.quick .qi{width:34px;height:34px;display:grid;place-items:center;border-radius:10px;background:#2a2110;color:var(--a);border:1px solid #6b542455}
+.quick b{display:block;font-size:13px}.quick small{color:var(--mut);font-size:11px}
+.shield .meter{display:block}.shield small{display:flex;justify-content:space-between;margin:0;color:var(--mut);font-size:11px}.shield .meter{margin-top:6px}
+.meter.full span{background:linear-gradient(90deg,#4f9e76,#76c99a)}.meter.low span{background:linear-gradient(90deg,#b8434f,var(--red))}
+.score{display:flex;align-items:center;gap:18px;padding:18px 22px;margin:0 0 6px;border:1px solid var(--line);border-radius:16px;background:linear-gradient(145deg,#171410,#100e0b)}
+.score strong{font-size:34px;letter-spacing:-.05em}.score .meter{flex:1;height:8px;margin:0}.score .l{color:var(--mut);font-size:12px}
+.pc.off{border-color:#4a2a2a}.pc.off h3:after{content:"OFF";margin-left:9px;padding:2px 8px;border-radius:99px;background:#3d1c1a;color:var(--red);font-size:9px;font-weight:800;letter-spacing:.1em}
+@media(max-width:520px){.top-staff{padding:6px 10px}.score{flex-wrap:wrap}}
 @media(prefers-reduced-motion:reduce){.card,.sidebar a,.server-card-bottom span:last-child{transition:none!important}}
 """
 
@@ -348,8 +374,17 @@ def shell(page: Page, title: str, body: str, active: str, script: str = "") -> s
         if page.is_admin
         else ""
     )
+    staff_nav = ""
+    staff_top = ""
     if page.extra.get("staff"):
-        admin += '<a href="/portal" class="staff-link">Staff Portal</a>'
+        alerts = int(page.extra.get("open_incidents") or 0) + int(page.extra.get("unread") or 0)
+        badge = f'<span class="nav-badge" aria-label="{alerts} alerts">{alerts}</span>' if alerts else ""
+        staff_nav = (
+            '<div class="nav-divider"></div><div class="side-label">STAFF</div>'
+            '<nav class="nav-links" aria-label="Staff"><a href="/portal" class="staff-link">'
+            f'<span class="nav-icon" aria-hidden="true">✦</span><span>Staff Portal</span>{badge}</a></nav>'
+        )
+        staff_top = f'<a class="top-staff" href="/portal">Staff Portal{badge}</a>'
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark"><meta name="theme-color" content="#080706"><link rel="icon" href="/static/favicon.png">
@@ -361,7 +396,7 @@ def shell(page: Page, title: str, body: str, active: str, script: str = "") -> s
 <div class="side-label">WORKSPACE</div><nav class="nav-links" aria-label="Dashboard">
 <a href="/dashboard" class="{"on" if active == "servers" else ""}"><span class="nav-icon" aria-hidden="true">⌂</span><span>Servers</span></a>
 <a href="/account" class="{"on" if active == "account" else ""}"><span class="nav-icon" aria-hidden="true">◉</span><span>Account</span></a>{admin}
-</nav><div class="nav-divider"></div><div class="side-label">COMMUNITY</div>
+</nav>{staff_nav}<div class="nav-divider"></div><div class="side-label">COMMUNITY</div>
 <nav class="nav-links" aria-label="Community"><a href="https://discord.gg/wT2kntxzqs" target="_blank"
 rel="noopener noreferrer"><span class="nav-icon" aria-hidden="true">↗</span><span>Discord support</span></a></nav></div>
 <div class="side-bottom"><div class="who"><span class="av">{esc(page.username[:1].upper())}</span>
@@ -369,7 +404,7 @@ rel="noopener noreferrer"><span class="nav-icon" aria-hidden="true">↗</span><s
 <form class="logout" method="post" action="/logout"><input type="hidden" name="csrf_token" value="{esc(page.csrf)}">
 <button type="submit"><span aria-hidden="true">↪</span>Sign out</button></form></div></aside>
 <div class="app-main"><header class="topbar"><div class="top-context"><span>CONTROL CENTER</span>
-<span class="slash">/</span><strong>{esc(title)}</strong></div><span class="top-status"><i aria-hidden="true"></i>SESSION ACTIVE</span></header>
+<span class="slash">/</span><strong>{esc(title)}</strong></div><span class="top-right">{staff_top}<span class="top-status"><i aria-hidden="true"></i>SESSION ACTIVE</span></span></header>
 <main class="wrap" id="main">{body}</main><footer class="app-footer"><span>Sentinel · Community-first security</span>
 <span>Manage with confidence. Protect with care.</span></footer></div></div><script>{script}</script></body></html>"""
 
@@ -380,6 +415,57 @@ def _icon(name: str, url: str | None) -> str:
     return f'<span class="ico">{esc(name.strip()[:1].upper() or "?")}</span>'
 
 
+def _shield(server: ServerCard) -> str:
+    if not server.total:
+        return ""
+    pct = round(100 * server.protected / server.total)
+    tone = "full" if server.protected == server.total else ("low" if pct < 50 else "")
+    return (
+        f'<span class="shield"><small><span>Protections</span><span>{server.protected}/{server.total} on</span></small>'
+        f'<span class="meter {tone}"><span style="--value:{pct}%"></span></span></span>'
+    )
+
+
+def _greeting() -> str:
+    from datetime import datetime, timezone
+    h = datetime.now(timezone.utc).hour
+    return "Good morning" if h < 12 else ("Good afternoon" if h < 18 else "Good evening")
+
+
+def _staff_banner(page: Page) -> str:
+    if not page.extra.get("staff"):
+        return ""
+    pills = ""
+    if page.extra.get("position"):
+        pills += f'<span class="pill">{esc(page.extra["position"])}</span>'
+    n = int(page.extra.get("open_incidents") or 0)
+    if n:
+        pills += f'<span class="pill warn">{n} open security incident{"s" if n != 1 else ""}</span>'
+    u = int(page.extra.get("unread") or 0)
+    if u:
+        pills += f'<span class="pill warn">{u} unread notification{"s" if u != 1 else ""}</span>'
+    return (
+        '<section class="staff-banner"><div><span class="eyebrow">STAFF ACCESS</span><h2>Staff Portal</h2>'
+        '<p>Security alerts, staff IDs, permits and the audit log. You will be asked for your Staff Access ID.</p>'
+        f'<div class="pills">{pills}</div></div>'
+        '<a class="btn" href="/portal">Open Staff Portal <span aria-hidden="true">→</span></a></section>'
+    )
+
+
+def _quick(page: Page) -> str:
+    items = [("/account", "◉", "Account", "Link Discord, manage sign-in")]
+    if page.is_admin:
+        items.append(("/admin/users", "♙", "Users", "Manage who can sign in"))
+    if page.extra.get("staff"):
+        items.append(("/portal/security", "⚠", "Security alerts", "Review incidents"))
+        items.append(("/portal/audit", "☰", "Audit log", "Every staff action"))
+    items.append(("https://discord.gg/wT2kntxzqs", "↗", "Support", "Get help on Discord"))
+    return '<section class="quick" aria-label="Quick actions">' + "".join(
+        f'<a href="{u}"><span class="qi" aria-hidden="true">{i}</span><span><b>{esc(t)}</b><small>{esc(d)}</small></span></a>'
+        for u, i, t, d in items
+    ) + "</section>"
+
+
 def _card(server: ServerCard) -> str:
     return (
         f'<a class="card" href="/dashboard?guild_id={server.guild_id}" data-name="{esc(server.name.lower())}" '
@@ -387,7 +473,8 @@ def _card(server: ServerCard) -> str:
         f'<span class="server-card-top">{_icon(server.name, server.icon_url)}'
         '<span class="server-state"><i aria-hidden="true"></i>CONNECTED</span></span>'
         f'<span class="txt"><b>{esc(server.name)}</b><small>{server.members:,} members</small></span>'
-        '<span class="server-card-bottom"><span>Manage protections</span><span aria-hidden="true">→</span></span></a>'
+        + _shield(server)
+        + '<span class="server-card-bottom"><span>Manage protections</span><span aria-hidden="true">→</span></span></a>'
     )
 
 
@@ -397,8 +484,8 @@ def picker(page: Page, servers: list[ServerCard], no_access_hint: bool) -> str:
     cpu = min(100, max(0, round(float(page.system["cpu_percent"]))))
     memory = min(100, max(0, round(float(page.system["memory_percent"]))))
     head = (
-        f'<section class="dashboard-intro"><div><span class="eyebrow">SENTINEL · COMMAND CENTER</span>'
-        '<h1>Your communities,<br>under your control.</h1>'
+        f'{_staff_banner(page)}<section class="dashboard-intro"><div><span class="eyebrow">SENTINEL · COMMAND CENTER</span>'
+        f'<h1>{_greeting()}, {esc(page.username)}.<br>Everything is under control.</h1>'
         f'<p class="sub">One calm place to manage security across {len(servers)} connected '
         f'{"community" if len(servers) == 1 else "communities"}.</p></div>'
         f'<div class="intro-side"><span class="session-chip"><i aria-hidden="true"></i>CONTROL PANEL</span>'
@@ -435,7 +522,7 @@ def picker(page: Page, servers: list[ServerCard], no_access_hint: bool) -> str:
             else "Sentinel is not connected to any servers yet."
         )
         return (
-            head + stats + section_heading
+            head + stats + _quick(page) + section_heading
             + f'<div class="empty"><div class="empty-mark" aria-hidden="true">◇</div>'
             f'<h2>Nothing to manage yet</h2><p>{esc(hint)}</p></div>'
         )
@@ -470,7 +557,7 @@ def picker(page: Page, servers: list[ServerCard], no_access_hint: bool) -> str:
     else:
         sections = f'<div class="grid">{"".join(_card(s) for s in servers)}</div>'
     none = '<div class="empty hide" id="none"><h2>No matching servers</h2><p>Try a different name.</p></div>'
-    return head + stats + section_heading + toolbar + sections + none
+    return head + stats + _quick(page) + section_heading + toolbar + sections + none
 
 
 def account(
@@ -520,7 +607,7 @@ def account(
 def detail(page: Page, data: DetailData) -> str:
     csrf = f'<input type="hidden" name="csrf_token" value="{esc(page.csrf)}">'
     cards = "".join(
-        f'<article class="pc"><div><h3>{esc(p.label)}</h3><p>{esc(p.description)}</p></div>'
+        f'<article class="pc{"" if p.enabled else " off"}"><div><h3>{esc(p.label)}</h3><p>{esc(p.description)}</p></div>'
         f'<form method="post" action="/settings/protection" style="margin:0">{csrf}'
         f'<input type="hidden" name="guild_id" value="{data.guild_id}">'
         f'<input type="hidden" name="feature" value="{esc(p.feature)}">'
@@ -540,15 +627,25 @@ def detail(page: Page, data: DetailData) -> str:
         for i in data.incidents
     ) or "<tr><td class='none' colspan='4'>No incidents recorded for this server.</td></tr>"
     notice = '<div class="notice">Changes saved and applied.</div>' if data.saved else ""
+    on = sum(1 for p in data.protections if p.enabled)
+    tot = len(data.protections) or 1
+    pct = round(100 * on / tot)
+    tone = "full" if on == tot else ("low" if pct < 50 else "")
+    score = (
+        f'<div class="score"><div><span class="l">PROTECTION SCORE</span><br><strong>{pct}%</strong></div>'
+        f'<div class="meter {tone}" role="meter" aria-label="Protections enabled" aria-valuemin="0" aria-valuemax="100" '
+        f'aria-valuenow="{pct}" style="--value:{pct}%"><span></span></div><span class="l">{on} of {tot} systems on</span></div>'
+    )
+    staff_crumb = '<a href="/portal">Staff Portal</a><span>/</span>' if page.extra.get("staff") else ""
     s = page.system
-    return f"""<div class="crumb"><a href="/dashboard">All servers</a><span>/</span><span>{esc(data.name)}</span></div>{notice}
+    return f"""<div class="crumb">{staff_crumb}<a href="/dashboard">All servers</a><span>/</span><span>{esc(data.name)}</span></div>{notice}
 <div class="srv-hero">{_icon(data.name, data.icon_url)}<div class="grow"><span class="eyebrow">Server overview</span>
 <h1>{esc(data.name)}</h1></div><div class="stats">
 <div class="stat"><span>MEMBERS</span><strong>{data.members:,}</strong></div>
 <div class="stat"><span>CHANNELS</span><strong>{data.channels}</strong></div>
 <div class="stat"><span>ROLES</span><strong>{data.roles}</strong></div></div></div>
 <div class="sec"><div><span class="eyebrow">Protection controls</span><h2>Automatic systems</h2></div><span class="live">LIVE SETTINGS</span></div>
-<div class="pgrid">{cards}</div>
+{score}<div class="pgrid" style="margin-top:14px">{cards}</div>
 <div class="sec"><div><span class="eyebrow">Destinations</span><h2>Logs &amp; alerts</h2></div></div>
 <section class="panel"><form method="post" action="/settings/channels">{csrf}
 <input type="hidden" name="guild_id" value="{data.guild_id}"><div class="rgrid">
