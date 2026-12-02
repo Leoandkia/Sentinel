@@ -171,6 +171,26 @@ class StaffStore:
                               actor_label="bootstrap")
         return True
 
+    async def reset_owner_id(self, user_id: int, key: str) -> bool:
+        """Deployment-level recovery for a lost Owner ID: lets the Owner issue a fresh ID at /portal/unlock.
+
+        Runs once per distinct `key`; the old ID stays valid until the new one is issued.
+        """
+        async with self.pool.acquire() as conn, conn.transaction():
+            if await conn.fetchval(
+                "SELECT 1 FROM staff_audit_log WHERE action='staff.owner_id_reset' AND detail->>'key'=$1", key
+            ):
+                return False
+            updated = await conn.fetchval(
+                "UPDATE staff_profiles SET needs_initial_id=TRUE, updated_at=now() "
+                "WHERE user_id=$1 AND position='owner' RETURNING 1", user_id)
+            if not updated:
+                return False
+            await self._audit(conn, None, "staff.owner_id_reset", "user", user_id,
+                              {"key": key, "note": "Owner Staff ID reset by deployment configuration"},
+                              actor_label="bootstrap")
+        return True
+
     async def find_user(self, username: str) -> dict | None:
         row = await self.pool.fetchrow(
             "SELECT id, username, is_active FROM users WHERE lower(username)=lower($1)", username.strip()

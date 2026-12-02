@@ -80,6 +80,11 @@ async def run() -> None:
         await bootstrap_admin(accounts, settings)
         accounts.staff = StaffStore(accounts.pool, derive_pepper(settings))
         await bootstrap_owner(accounts, os.getenv("STAFF_OWNER_USERNAME", ""))
+        reset_key = os.getenv("STAFF_OWNER_RESET_ID", "").strip()
+        if reset_key:
+            user = await accounts.staff.find_user(reset_key.split(":", 1)[0])
+            if user and await accounts.staff.reset_owner_id(user["id"], reset_key):
+                logging.getLogger(__name__).info("Owner Staff ID reset armed for %r", user["username"])
     bot = SentinelBot(settings, database, accounts)
     try:
         await bot.start(settings.discord_token)
