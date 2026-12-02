@@ -37,11 +37,11 @@ class AccountStoreTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
         self.pool = await asyncpg.create_pool(os.environ["TEST_DATABASE_URL"], min_size=1, max_size=3)
         await self.pool.execute(
-            "DROP TABLE IF EXISTS sessions, user_guild_access, users, schema_migrations"
+            "DROP SCHEMA public CASCADE; CREATE SCHEMA public"
         )
         self.assertEqual(
             await run_migrations(self.pool),
-            ["0001_accounts", "0002_discord_login", "0003_discord_username"],
+            ["0001_accounts", "0002_discord_login", "0003_discord_username", "0004_staff_platform"],
         )
         self.store = AccountStore(self.pool)
 

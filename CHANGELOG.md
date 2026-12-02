@@ -22,3 +22,11 @@
 - The math challenge is a basic speed bump, not strong bot detection.
 
 - Dashboard: replaced Basic Auth with PostgreSQL-backed login/logout, per-server access, secure session cookies and CSRF protection.
+
+## Staff portal
+- New `/portal` area: Staff Access ID gate (12-digit, per staff member, stored only as salted scrypt hash + keyed fingerprint), staff profiles, sessions, activity and access history.
+- Ownership (Owner, Co-Owner, Assistant Owner) can generate, activate, suspend, revoke and replace Staff IDs; IDs never self-activate.
+- Automatic security incidents: session suspension, temporary account lock, preserved logs, notifications (in-portal and Discord DM), review/confirm/false-positive/escalate/restore.
+- Permit management with issuer-authority caps; the bot honours active `rule_bypass` permits (anti-spam, new-account timeout).
+- Hash-chained, trigger-protected audit log. Migration `0004_staff_platform.sql`.
+- Set `STAFF_OWNER_USERNAME` (or `BOT_OWNER_ID` with a linked Discord login, or `python main.py --make-owner USER`) to designate the first Owner.
