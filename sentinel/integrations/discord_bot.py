@@ -4,6 +4,7 @@ import asyncio
 import logging
 import sqlite3
 import sys
+import time
 from collections.abc import Awaitable, Callable
 from datetime import timedelta
 from pathlib import Path
@@ -85,6 +86,7 @@ class SentinelBot(discord.Client):
         self, settings: Settings, database: Database, accounts: object | None = None
     ) -> None:
         self.accounts = accounts
+        self._permit_cache: dict[tuple[int, str], tuple[float, bool]] = {}
         intents = discord.Intents.none()
         intents.guilds = True
         intents.guild_messages = True
@@ -1366,6 +1368,26 @@ class SentinelBot(discord.Client):
     ) -> None:
         await self.audit_monitor.process_gateway_entry(entry)
 
+    async def has_rule_permit(self, user_id: int, rule: str) -> bool:
+        """True when a staff permit issued through the website lets this user bypass `rule`."""
+        staff = getattr(self.accounts, "staff", None)
+        if staff is None:
+            return False
+        key = (user_id, rule)
+        cached = self._permit_cache.get(key)
+        now = time.monotonic()
+        if cached and now - cached[0] < 60:
+            return cached[1]
+        try:
+            allowed = await staff.has_active_permit(user_id, "rule_bypass", rule)
+        except Exception:
+            logger.warning("Permit lookup failed", exc_info=True)
+            allowed = False
+        if len(self._permit_cache) > 4096:
+            self._permit_cache.clear()
+        self._permit_cache[key] = (now, allowed)
+        return allowed
+
     async def on_message(self, message: discord.Message) -> None:
         guild = message.guild
         member = message.author
@@ -1379,6 +1401,8 @@ class SentinelBot(discord.Client):
             return
 
         if member.id == guild.owner_id:
+            return
+        if not member.bot and await self.has_rule_permit(member.id, "anti_spam"):
             return
         if not member.bot and (
             member.guild_permissions.moderate_members
@@ -1633,6 +1657,8 @@ class SentinelBot(discord.Client):
         guild = member.guild
         if member.id == guild.owner_id:
             return False, False, "Server owner is exempt from automatic timeout."
+        if await self.has_rule_permit(member.id, "new_account_timeout"):
+            return False, False, "Member holds an active Sentinel permit for this rule."
         protected_permissions = (
             "administrator",
             "manage_guild",

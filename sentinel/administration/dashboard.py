@@ -26,10 +26,12 @@ from sentinel.accounts.store import (
     User,
 )
 from sentinel.administration import pages
+from sentinel.administration.portal import Deps, register_portal
 from sentinel.database.manager import Database
 from sentinel.logging.categories import LOG_CATEGORIES
 from sentinel.monitoring.system import system_snapshot
 from sentinel.security.auth import DashboardLoginLimiter
+from sentinel.staff.store import StaffStore, derive_pepper
 
 STATIC_DIRECTORY = Path(__file__).parent / "static"
 SESSION_COOKIE = "__Host-sentinel_session"
@@ -173,6 +175,27 @@ def create_dashboard_app(
             )
         return session
 
+    staff = getattr(accounts, "staff", None)
+    if staff is None and hasattr(accounts, "pool"):
+        staff = StaffStore(accounts.pool, derive_pepper(settings))
+        accounts.staff = staff
+
+    async def optional_session(request: Request) -> Session | None:
+        token = request.cookies.get(SESSION_COOKIE)
+        return await accounts.get_session(token) if token else None
+
+    async def authenticate_active(request: Request) -> Session:
+        """Like authenticate, but refuses staff accounts locked pending a security review."""
+        session = await authenticate(request)
+        if staff is not None:
+            profile = await staff.get_profile(session.user.id)
+            if profile and profile["status"] != "active":
+                raise HTTPException(
+                    status_code=403,
+                    detail="This staff account is locked pending a security review by ownership.",
+                )
+        return session
+
     def require_csrf(session: Session, form: dict[str, str]) -> None:
         supplied = form.get("csrf_token", "")
         if not hmac.compare_digest(supplied.encode(), session.csrf_token.encode()):
@@ -219,6 +242,33 @@ def create_dashboard_app(
         if guild is None or not session.can_access(guild_id):
             raise HTTPException(status_code=404, detail="Server not found")
         return guild
+
+    if staff is not None:
+
+        async def notify_discord(incident: dict, discord_ids: list[int]) -> None:
+            fetch = getattr(bot, "fetch_user", None)
+            if fetch is None:
+                return
+            for discord_id in discord_ids:
+                try:
+                    user = await fetch(discord_id)
+                    await user.send(
+                        f"**Sentinel security incident #{incident['id']} ({incident['severity']})**\n"
+                        f"Staff member: {incident['user']}\nAction: {incident['action']}\n"
+                        f"Why: {incident['reason']}\nReview it in the Security Center on the website."
+                    )
+                except Exception:
+                    logging.getLogger(__name__).warning("Could not DM incident to %s", discord_id)
+
+        staff.notifier = notify_discord
+        register_portal(
+            app,
+            Deps(
+                bot=bot, settings=settings, accounts=accounts, staff=staff,
+                authenticate_session=optional_session, parse_form=parse_form,
+                require_same_origin=require_same_origin, require_csrf=require_csrf,
+            ),
+        )
 
     @app.get("/health")
     async def health() -> dict[str, str]:
@@ -536,7 +586,7 @@ def create_dashboard_app(
             raise HTTPException(status_code=403, detail="Admin access required")
 
     @app.get("/admin/users", response_class=HTMLResponse)
-    async def admin_users(session: Session = Depends(authenticate)) -> HTMLResponse:
+    async def admin_users(session: Session = Depends(authenticate_active)) -> HTMLResponse:
         require_admin(session)
         names = {item.id: item.name for item in bot.guilds}
         rows = ""
@@ -583,7 +633,7 @@ def create_dashboard_app(
 
     @app.post("/admin/users/access")
     async def admin_access(
-        request: Request, session: Session = Depends(authenticate)
+        request: Request, session: Session = Depends(authenticate_active)
     ) -> RedirectResponse:
         require_admin(session)
         require_same_origin(request)
@@ -673,7 +723,7 @@ rel="noopener noreferrer">Join the Discord</a></div></section>
 
     @app.get("/dashboard", response_class=HTMLResponse)
     async def dashboard(
-        session: Session = Depends(authenticate),
+        session: Session = Depends(authenticate_active),
         guild_id: int | None = Query(default=None),
         saved: str | None = Query(default=None),
     ) -> HTMLResponse:
@@ -685,6 +735,8 @@ rel="noopener noreferrer">Join the Discord</a></div></section>
             system=system_snapshot(),
             connected=len(guilds),
         )
+        if staff is not None and await staff.get_profile(session.user.id):
+            page.extra["staff"] = True
         headers = {"Cache-Control": "no-store"}
         if guild_id is None:
             servers = [
@@ -743,7 +795,7 @@ rel="noopener noreferrer">Join the Discord</a></div></section>
 
     @app.post("/settings/protection")
     async def update_protection(
-        request: Request, session: Session = Depends(authenticate)
+        request: Request, session: Session = Depends(authenticate_active)
     ) -> RedirectResponse:
         require_same_origin(request)
         form = await parse_form(request)
@@ -767,7 +819,7 @@ rel="noopener noreferrer">Join the Discord</a></div></section>
 
     @app.post("/settings/channels")
     async def update_channels(
-        request: Request, session: Session = Depends(authenticate)
+        request: Request, session: Session = Depends(authenticate_active)
     ) -> RedirectResponse:
         require_same_origin(request)
         form = await parse_form(request)

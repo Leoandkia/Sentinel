@@ -190,6 +190,8 @@ def shell(page: Page, title: str, body: str, active: str, script: str = "") -> s
         if page.is_admin
         else ""
     )
+    if page.extra.get("staff"):
+        admin += '<a href="/portal" class="staff-link">Staff Portal</a>'
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark"><meta name="theme-color" content="#080706"><link rel="icon" href="/static/favicon.png">
