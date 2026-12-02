@@ -61,6 +61,19 @@ class StaffStoreTests(unittest.IsolatedAsyncioTestCase):
         await self.staff.set_id_status(self.owner, ref, "activate", "", None)
         return raw
 
+    async def test_owner_id_reset_allows_reissue_once_per_key(self) -> None:
+        uid = self.users["owner"]
+        first = await self.staff.generate_id(self.owner, uid, False, "initial", None, initial_owner=True)
+        self.assertFalse((await self.staff.get_profile(uid))["needs_initial_id"])
+        self.assertTrue(await self.staff.reset_owner_id(uid, "owner"))
+        self.assertTrue((await self.staff.get_profile(uid))["needs_initial_id"])
+        second = await self.staff.generate_id(self.owner, uid, True, "again", None, initial_owner=True)
+        self.assertNotEqual(first, second)
+        self.assertFalse(await self.staff.reset_owner_id(uid, "owner"))
+        self.assertFalse((await self.staff.get_profile(uid))["needs_initial_id"])
+        self.assertTrue(await self.staff.reset_owner_id(uid, "owner:2"))
+        self.assertFalse(await self.staff.reset_owner_id(self.users["mod"], "mod"))
+
     async def test_id_is_hashed_pending_and_needs_activation(self) -> None:
         raw = await self.staff.generate_id(self.owner, self.users["mod"], False, "", None)
         self.assertEqual(len(raw), 12)

@@ -263,7 +263,7 @@ def register_portal(app: FastAPI, deps: Deps) -> None:
         if not profile["needs_initial_id"] or profile["position"] != "owner":
             raise PortalDenied("No initial ID is pending for this account.")
         actor = staff.actor_from_profile(profile)
-        raw = await staff.generate_id(actor, actor.user_id, False, "initial owner ID", client_ip(request), initial_owner=True)
+        raw = await staff.generate_id(actor, actor.user_id, True, "initial owner ID", client_ip(request), initial_owner=True)
         return id_reveal(raw, "Your Owner Staff ID", "/portal/unlock")
 
     def id_reveal(raw: str, title: str, back: str) -> HTMLResponse:
