@@ -156,6 +156,163 @@ border-radius:999px;color:var(--mut);font-size:12px;font-weight:700}.account-sta
 @media(max-width:760px){.nav-in{padding:0 16px}.wrap{padding:26px 16px 60px}.nav-links{display:none}.who span.n{display:none}
 .nav-right{gap:7px}.account-shortcut{display:inline-flex}.pgrid{grid-template-columns:1fr}.toolbar{top:66px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;scroll-behavior:auto!important}}
+
+/* Command-center layout */
+.app-shell{min-height:100vh}
+.sidebar{position:fixed;inset:0 auto 0 0;z-index:30;width:252px;padding:24px 16px 18px;
+display:flex;flex-direction:column;background:#0c0b09;border-right:1px solid var(--line)}
+.side-top{min-width:0}
+.brand{padding:0 10px 24px;font-size:14px}
+.mark{width:38px;height:38px;border-radius:12px}
+.workspace-badge{display:flex;align-items:center;gap:9px;margin:0 7px 28px;padding:12px 13px;
+border:1px solid #6b542455;border-radius:12px;background:linear-gradient(120deg,#2a211088,#171410)}
+.workspace-badge i{width:8px;height:8px;border-radius:50%;background:var(--a);box-shadow:0 0 12px #e8b84a88}
+.workspace-badge span{font-size:10px;letter-spacing:.11em;font-weight:800;color:#d4cbb8}
+.side-label{margin:0 11px 9px;color:var(--dim);font-size:10px;font-weight:800;letter-spacing:.15em}
+.sidebar .nav-links{display:grid;gap:5px;margin:0}
+.sidebar .nav-links a{display:flex;align-items:center;gap:12px;padding:11px 12px;border:1px solid transparent;
+border-radius:11px;color:var(--mut);font-weight:650;transition:background .16s,border-color .16s,color .16s}
+.sidebar .nav-links a:hover{color:var(--text);background:var(--s2)}
+.sidebar .nav-links a.on{color:var(--a);border-color:#6b542455;background:linear-gradient(100deg,#2a2110,#171410)}
+.nav-icon{width:20px;display:grid;place-items:center;color:inherit;font-size:16px}
+.nav-divider{height:1px;margin:22px 8px 19px;background:var(--line)}
+.sidebar .side-bottom{margin-top:auto;padding-top:16px;border-top:1px solid var(--line)}
+.sidebar .who{width:100%;padding:10px;border:0;border-radius:12px;background:var(--s1)}
+.user-copy{display:grid;min-width:0;flex:1;line-height:1.35}
+.user-copy b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text);font-size:12px}
+.user-copy small{color:var(--mut);font-size:10px}
+.sidebar .logout{margin-top:8px}
+.sidebar .logout button{width:100%;display:flex;align-items:center;gap:11px;padding:10px 12px;border:1px solid transparent;
+border-radius:10px;background:transparent;color:var(--mut);text-align:left;cursor:pointer}
+.sidebar .logout button:hover{border-color:var(--line);background:var(--s2);color:var(--text)}
+.app-main{min-height:100vh;margin-left:252px}
+.topbar{position:sticky;top:0;z-index:20;height:62px;padding:0 40px;display:flex;align-items:center;justify-content:space-between;
+border-bottom:1px solid var(--line);background:#080706e8;backdrop-filter:blur(16px)}
+.top-context{display:flex;align-items:center;gap:10px;color:var(--mut);font-size:12px}
+.top-context strong{color:var(--text);font-weight:650}
+.top-context .slash{color:var(--dim)}
+.top-status{display:flex;align-items:center;gap:8px;color:var(--mut);font-size:10px;font-weight:800;letter-spacing:.1em}
+.top-status i{width:7px;height:7px;border-radius:50%;background:#76c99a;box-shadow:0 0 10px #76c99a66}
+.wrap{max-width:1450px;margin:0 auto;padding:40px 42px 44px}
+.app-footer{max-width:1450px;margin:0 auto;padding:0 42px 24px;display:flex;justify-content:space-between;gap:12px;
+color:var(--dim);font-size:11px}
+.skip-link{position:fixed;z-index:100;top:8px;left:8px;padding:10px 14px;transform:translateY(-150%);
+border-radius:9px;background:var(--a);color:#140e03;font-weight:800}
+.skip-link:focus{transform:translateY(0)}
+a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--a);outline-offset:3px}
+.dashboard-intro{display:flex;align-items:flex-end;justify-content:space-between;gap:24px;margin:0 0 28px;padding:27px 30px;
+border:1px solid #6b542455;border-radius:20px;background:
+radial-gradient(ellipse at 86% 12%,#e8b84a20,transparent 42%),
+linear-gradient(110deg,#17130d,#100e0b 62%,#15110a)}
+.dashboard-intro h1{font-size:clamp(30px,3.8vw,44px);margin:9px 0 9px}
+.dashboard-intro .sub{font-size:14px}
+.intro-side{display:grid;gap:8px;justify-items:end;color:var(--mut);font-size:12px}
+.intro-side b{color:var(--text)}
+.session-chip{display:inline-flex;align-items:center;gap:8px;padding:7px 10px;border:1px solid var(--line2);
+border-radius:999px;background:#08070677;color:#d4cbb8;font-size:9px;font-weight:800;letter-spacing:.12em}
+.session-chip i{width:7px;height:7px;border-radius:50%;background:#76c99a;box-shadow:0 0 10px #76c99a66}
+.overview-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:13px;margin:0 0 39px}
+.overview-card{position:relative;overflow:hidden;min-width:0;padding:19px;border:1px solid var(--line);border-radius:16px;
+background:linear-gradient(145deg,#171410,#100e0b);box-shadow:0 10px 30px #00000014}
+.overview-card:after{content:"";position:absolute;inset:0 0 auto;height:1px;background:linear-gradient(90deg,transparent,#e8b84a55,transparent)}
+.metric-top{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.metric-label{color:var(--mut);font-size:10px;font-weight:800;letter-spacing:.12em}
+.metric-mark{width:30px;height:30px;display:grid;place-items:center;border:1px solid #6b542455;border-radius:9px;
+background:#2a2110;color:var(--a);font-size:12px;font-weight:850}
+.metric-value{display:block;margin:10px 0 2px;color:var(--text);font-size:28px;line-height:1.1;letter-spacing:-.05em}
+.metric-note{color:var(--dim);font-size:11px}
+.meter{height:4px;margin-top:12px;overflow:hidden;border-radius:99px;background:#29241b}
+.meter span{display:block;height:100%;width:var(--value);border-radius:inherit;background:linear-gradient(90deg,var(--b),var(--a))}
+.section-heading{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin-bottom:14px}
+.section-heading h2{margin:4px 0 0;font-size:21px;letter-spacing:-.03em}
+.section-heading p{margin:4px 0 0;color:var(--mut);font-size:12px}
+.result-count{display:inline-flex;align-items:center;gap:7px;padding:7px 10px;border:1px solid var(--line);
+border-radius:999px;background:var(--s1);color:var(--mut);font-size:11px;font-weight:700;white-space:nowrap}
+.result-count strong{color:var(--text)}
+.toolbar{position:static;padding:0;margin:0 0 10px;background:none}
+.search input{height:48px;padding-left:47px;border-color:var(--line);background:#100e0b;font-size:14px}
+.search svg{top:14px}
+.search kbd{top:12px}
+.rail{gap:6px;margin-top:12px}
+.rail a{width:32px;min-width:32px;height:32px;background:#100e0b}
+.group{margin-top:28px}
+.group h2{margin-bottom:13px}
+.group h2 b{width:30px;height:30px;border-radius:9px;font-size:14px}
+.grid{grid-template-columns:repeat(auto-fill,minmax(min(100%,260px),1fr));gap:13px}
+.card{min-height:153px;align-items:stretch;flex-direction:column;gap:16px;padding:17px;
+border-color:#2a2418;background:linear-gradient(145deg,#171410,#100e0b);box-shadow:0 8px 24px #00000018}
+.card:hover{transform:translateY(-3px);border-color:#a07a3155;box-shadow:0 18px 36px #00000044,0 0 0 1px #e8b84a18}
+.server-card-top{display:flex;align-items:center;justify-content:space-between}
+.server-card-top .ico{flex-basis:48px;width:48px;height:48px;border-radius:14px}
+.server-state{display:inline-flex;align-items:center;gap:6px;color:#90c6a2;font-size:9px;font-weight:800;letter-spacing:.11em}
+.server-state i{width:6px;height:6px;border-radius:50%;background:#76c99a;box-shadow:0 0 9px #76c99a77}
+.card .txt{display:block}
+.card b{font-size:15px}
+.card small{display:flex;align-items:center;gap:6px;margin-top:5px;color:var(--mut);font-size:11px}
+.card .go{color:var(--a)}
+.server-card-bottom{display:flex;align-items:center;justify-content:space-between;margin-top:auto;padding-top:12px;
+border-top:1px solid var(--line);color:var(--mut);font-size:11px;font-weight:650}
+.server-card-bottom span:last-child{color:var(--a);font-size:15px;transition:transform .18s}
+.card:hover .server-card-bottom span:last-child{transform:translateX(4px)}
+.empty{padding:54px 24px;background:linear-gradient(145deg,#14120e,#0f0d0b)}
+.empty .empty-mark{width:52px;height:52px;display:grid;place-items:center;margin:0 auto 16px;border:1px solid #6b542455;
+border-radius:16px;background:#2a2110;color:var(--a);font-size:21px}
+.empty p{max-width:430px;margin:0 auto;line-height:1.7}
+.pgrid{grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr))}
+.pc,.panel{border-color:var(--line);box-shadow:0 12px 30px #00000014}
+.pc{padding:21px}
+.panel{border-radius:16px}
+.notice{border-color:#6b542477}
+.account-panel{max-width:800px}
+@media(max-width:1100px){.overview-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.wrap{padding-right:30px;padding-left:30px}}
+@media(max-width:760px){
+  .sidebar{position:sticky;inset:0 0 auto;width:100%;height:auto;padding:10px 14px;flex-direction:row;align-items:center;
+  border-right:0;border-bottom:1px solid var(--line)}
+  .side-top{display:flex;align-items:center;gap:12px}
+  .sidebar .brand{flex:0 0 auto;padding:0 4px;font-size:12px}
+  .sidebar .mark{width:32px;height:32px}
+  .workspace-badge,.nav-divider,.side-label,.sidebar .side-bottom{display:none}
+  .sidebar .nav-links{display:flex;gap:3px;min-width:0;margin-left:auto;overflow-x:auto;scrollbar-width:none}
+  .sidebar nav[aria-label="Community"]{flex:0 0 auto;margin-left:0}
+  .sidebar .nav-links::-webkit-scrollbar{display:none}
+  .sidebar .nav-links a{flex:0 0 auto;gap:7px;padding:8px 10px;font-size:11px}
+  .nav-icon{width:16px;font-size:14px}
+  .app-main{margin-left:0}
+  .topbar{height:48px;padding:0 18px}
+  .wrap{padding:24px 18px 34px}
+  .app-footer{padding:0 18px 18px}
+  .dashboard-intro{padding:22px 20px}
+  .intro-side{justify-items:start}
+  .pgrid{grid-template-columns:1fr}
+}
+@media(max-width:520px){
+  .sidebar{padding:9px 10px}
+  .sidebar .brand{gap:7px;font-size:10px;letter-spacing:.09em}
+  .sidebar .nav-links a{padding:8px;font-size:10px}
+  .sidebar nav[aria-label="Community"]{display:none}
+  .nav-icon{display:none}
+  .top-status{font-size:8px}
+  .wrap{padding:19px 14px 28px}
+  .app-footer{padding:0 14px 16px;flex-direction:column}
+  .dashboard-intro{align-items:flex-start;flex-direction:column;gap:17px;margin-bottom:16px;padding:19px 17px}
+  .intro-side{display:flex;align-items:center;justify-content:space-between;width:100%;font-size:11px}
+  .overview-grid{gap:9px;margin-bottom:30px}
+  .overview-card{padding:14px}
+  .metric-label{font-size:9px}
+  .metric-value{font-size:24px}
+  .section-heading{align-items:flex-start}
+  .section-heading h2{font-size:18px}
+  .section-heading p{max-width:235px;line-height:1.5}
+  .result-count{padding:6px 8px;font-size:10px}
+  .toolbar{padding:0}
+  .search input{height:46px;font-size:13px}
+  .search kbd{display:none}
+  .rail{flex-wrap:nowrap;overflow-x:auto;padding-bottom:5px}
+  .rail a{flex:0 0 30px;width:30px;min-width:30px;height:30px}
+  .rail small{display:none}
+  .card{min-height:142px}
+}
+@media(prefers-reduced-motion:reduce){.card,.sidebar a,.server-card-bottom span:last-child{transition:none!important}}
 """
 
 SEARCH_JS = """
@@ -186,7 +343,8 @@ _ARROW = '<svg class="go" width="18" height="18" viewBox="0 0 24 24" fill="none"
 
 def shell(page: Page, title: str, body: str, active: str, script: str = "") -> str:
     admin = (
-        f'<a href="/admin/users" class="{"on" if active == "users" else ""}">Users</a>'
+        f'<a href="/admin/users" class="{"on" if active == "users" else ""}">'
+        '<span class="nav-icon" aria-hidden="true">♙</span><span>Users</span></a>'
         if page.is_admin
         else ""
     )
@@ -194,15 +352,24 @@ def shell(page: Page, title: str, body: str, active: str, script: str = "") -> s
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark"><meta name="theme-color" content="#080706"><link rel="icon" href="/static/favicon.png">
 <title>{esc(title)} · Sentinel</title><style>{CSS}</style></head><body>
-<header class="nav"><div class="nav-in"><a class="brand" href="/dashboard"><img class="mark" src="/static/logo.png" alt="" width="34" height="34">SENTINEL</a>
-<nav class="nav-links"><a href="/dashboard" class="{"on" if active == "servers" else ""}">Servers</a>
-<a href="/account" class="{"on" if active == "account" else ""}">Account</a>{admin}
-<a href="https://discord.gg/wT2kntxzqs" target="_blank" rel="noopener noreferrer">Community</a></nav>
-<div class="nav-right"><a class="account-shortcut" href="/account">Account</a><div class="who"><span class="av">{esc(page.username[:1].upper())}</span>
-<span class="n">{esc(page.username)}</span>
-<form method="post" action="/logout" style="margin:0"><input type="hidden" name="csrf_token" value="{esc(page.csrf)}">
-<button type="submit">Sign out</button></form></div></div></div></header>
-<main class="wrap">{body}</main><script>{script}</script></body></html>"""
+<a class="skip-link" href="#main">Skip to content</a><div class="app-shell">
+<aside class="sidebar" aria-label="Primary navigation"><div class="side-top">
+<a class="brand" href="/dashboard"><img class="mark" src="/static/logo.png" alt="" width="38" height="38">SENTINEL</a>
+<div class="workspace-badge"><i aria-hidden="true"></i><span>COMMUNITY SECURITY</span></div>
+<div class="side-label">WORKSPACE</div><nav class="nav-links" aria-label="Dashboard">
+<a href="/dashboard" class="{"on" if active == "servers" else ""}"><span class="nav-icon" aria-hidden="true">⌂</span><span>Servers</span></a>
+<a href="/account" class="{"on" if active == "account" else ""}"><span class="nav-icon" aria-hidden="true">◉</span><span>Account</span></a>{admin}
+</nav><div class="nav-divider"></div><div class="side-label">COMMUNITY</div>
+<nav class="nav-links" aria-label="Community"><a href="https://discord.gg/wT2kntxzqs" target="_blank"
+rel="noopener noreferrer"><span class="nav-icon" aria-hidden="true">↗</span><span>Discord support</span></a></nav></div>
+<div class="side-bottom"><div class="who"><span class="av">{esc(page.username[:1].upper())}</span>
+<span class="user-copy"><b>{esc(page.username)}</b><small>{"Administrator" if page.is_admin else "Sentinel member"}</small></span></div>
+<form class="logout" method="post" action="/logout"><input type="hidden" name="csrf_token" value="{esc(page.csrf)}">
+<button type="submit"><span aria-hidden="true">↪</span>Sign out</button></form></div></aside>
+<div class="app-main"><header class="topbar"><div class="top-context"><span>CONTROL CENTER</span>
+<span class="slash">/</span><strong>{esc(title)}</strong></div><span class="top-status"><i aria-hidden="true"></i>SESSION ACTIVE</span></header>
+<main class="wrap" id="main">{body}</main><footer class="app-footer"><span>Sentinel · Community-first security</span>
+<span>Manage with confidence. Protect with care.</span></footer></div></div><script>{script}</script></body></html>"""
 
 
 def _icon(name: str, url: str | None) -> str:
@@ -213,22 +380,51 @@ def _icon(name: str, url: str | None) -> str:
 
 def _card(server: ServerCard) -> str:
     return (
-        f'<a class="card" href="/dashboard?guild_id={server.guild_id}" data-name="{esc(server.name.lower())}">'
-        f"{_icon(server.name, server.icon_url)}<span class='txt'><b>{esc(server.name)}</b>"
-        f"<small>{server.members:,} members</small></span>{_ARROW}</a>"
+        f'<a class="card" href="/dashboard?guild_id={server.guild_id}" data-name="{esc(server.name.lower())}" '
+        f'aria-label="Manage {esc(server.name)}">'
+        f'<span class="server-card-top">{_icon(server.name, server.icon_url)}'
+        '<span class="server-state"><i aria-hidden="true"></i>CONNECTED</span></span>'
+        f'<span class="txt"><b>{esc(server.name)}</b><small>{server.members:,} members</small></span>'
+        '<span class="server-card-bottom"><span>Manage protections</span><span aria-hidden="true">→</span></span></a>'
     )
 
 
 def picker(page: Page, servers: list[ServerCard], no_access_hint: bool) -> str:
     servers = sorted(servers, key=lambda s: (group_letter(s.name), s.name.lower()))
     total_members = sum(s.members for s in servers)
-    stats = (
-        f'<div class="stats"><div class="stat"><span>SERVERS</span><strong id="count">{len(servers)}</strong></div>'
-        f'<div class="stat"><span>MEMBERS</span><strong>{total_members:,}</strong></div></div>'
-    )
+    cpu = min(100, max(0, round(float(page.system["cpu_percent"]))))
+    memory = min(100, max(0, round(float(page.system["memory_percent"]))))
     head = (
-        f'<div class="hero"><div><span class="eyebrow">Control center</span><h1>Your servers</h1>'
-        f'<p class="sub">Pick a server to manage its protections, log destinations and incidents.</p></div>{stats}</div>'
+        f'<section class="dashboard-intro"><div><span class="eyebrow">SENTINEL · COMMAND CENTER</span>'
+        '<h1>Your communities,<br>under your control.</h1>'
+        f'<p class="sub">One calm place to manage security across {len(servers)} connected '
+        f'{"community" if len(servers) == 1 else "communities"}.</p></div>'
+        f'<div class="intro-side"><span class="session-chip"><i aria-hidden="true"></i>CONTROL PANEL</span>'
+        f'<span>Signed in as <b>{esc(page.username)}</b></span></div></section>'
+    )
+    stats = (
+        '<section class="overview-grid" aria-label="System overview">'
+        f'<article class="overview-card"><div class="metric-top"><span class="metric-label">CONNECTED SERVERS</span>'
+        '<span class="metric-mark" aria-hidden="true">◆</span></div>'
+        f'<strong class="metric-value">{len(servers)}</strong><span class="metric-note">Available to your account</span></article>'
+        f'<article class="overview-card"><div class="metric-top"><span class="metric-label">MEMBERS COVERED</span>'
+        '<span class="metric-mark" aria-hidden="true">◎</span></div>'
+        f'<strong class="metric-value">{total_members:,}</strong><span class="metric-note">Across connected communities</span></article>'
+        '<article class="overview-card"><div class="metric-top"><span class="metric-label">HOST CPU</span>'
+        '<span class="metric-mark" aria-hidden="true">⌁</span></div>'
+        f'<strong class="metric-value">{cpu}<small>%</small></strong><span class="metric-note">Current system usage</span>'
+        f'<div class="meter" role="meter" aria-label="Host CPU usage" aria-valuemin="0" aria-valuemax="100" '
+        f'aria-valuenow="{cpu}" style="--value:{cpu}%"><span></span></div></article>'
+        '<article class="overview-card"><div class="metric-top"><span class="metric-label">HOST MEMORY</span>'
+        '<span class="metric-mark" aria-hidden="true">▤</span></div>'
+        f'<strong class="metric-value">{memory}<small>%</small></strong><span class="metric-note">Current system usage</span>'
+        f'<div class="meter" role="meter" aria-label="Host memory usage" aria-valuemin="0" aria-valuemax="100" '
+        f'aria-valuenow="{memory}" style="--value:{memory}%"><span></span></div></article></section>'
+    )
+    section_heading = (
+        '<div class="section-heading"><div><span class="eyebrow">COMMUNITY MANAGEMENT</span>'
+        '<h2>Your servers</h2><p>Choose a community to review and tune its protection.</p></div>'
+        f'<span class="result-count"><strong id="count">{len(servers)}</strong> servers</span></div>'
     )
     if not servers:
         hint = (
@@ -236,7 +432,11 @@ def picker(page: Page, servers: list[ServerCard], no_access_hint: bool) -> str:
             if no_access_hint
             else "Sentinel is not connected to any servers yet."
         )
-        return head + f'<div class="empty"><h2>Nothing to manage yet</h2><p>{esc(hint)}</p></div>'
+        return (
+            head + stats + section_heading
+            + f'<div class="empty"><div class="empty-mark" aria-hidden="true">◇</div>'
+            f'<h2>Nothing to manage yet</h2><p>{esc(hint)}</p></div>'
+        )
 
     grouped = len(servers) > GROUP_THRESHOLD
     toolbar = (
@@ -268,7 +468,7 @@ def picker(page: Page, servers: list[ServerCard], no_access_hint: bool) -> str:
     else:
         sections = f'<div class="grid">{"".join(_card(s) for s in servers)}</div>'
     none = '<div class="empty hide" id="none"><h2>No matching servers</h2><p>Try a different name.</p></div>'
-    return head + toolbar + sections + none
+    return head + stats + section_heading + toolbar + sections + none
 
 
 def account(

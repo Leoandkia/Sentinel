@@ -120,7 +120,22 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Recent incidents", page)
         self.assertIn('name="csrf_token" value="csrf-ok"', page)
         self.assertIn('action="/logout"', page)
+        self.assertIn('class="sidebar"', page)
         self.assertNotIn("@@", page)
+
+    async def test_server_overview_renders_system_metrics_and_card_actions(self) -> None:
+        route = next(
+            route
+            for route in self.app.routes
+            if getattr(route, "path", None) == "/dashboard"
+        )
+        response = await route.endpoint(ADMIN, None, None)
+        page = response.body.decode()
+
+        self.assertIn("CONNECTED SERVERS", page)
+        self.assertIn("MEMBERS COVERED", page)
+        self.assertIn('aria-label="Host memory usage"', page)
+        self.assertIn("Manage protections", page)
 
     async def test_public_website_links_to_protected_dashboard(self) -> None:
         route = next(route for route in self.app.routes if getattr(route, "path", None) == "/")
