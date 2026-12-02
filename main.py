@@ -14,6 +14,7 @@ from sentinel.accounts.store import AccountStore
 from sentinel.database.manager import Database
 from sentinel.database.recovery import restore_backup
 from sentinel.integrations.discord_bot import SentinelBot
+from sentinel.staff.store import StaffStore, derive_pepper
 
 
 def parse_args() -> argparse.Namespace:
@@ -35,6 +36,11 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--admin", action="store_true", help="with --create-user: access to every server"
+    )
+    parser.add_argument(
+        "--make-owner",
+        metavar="USERNAME",
+        help="designate an existing dashboard account as the staff-portal Owner",
     )
     parser.add_argument(
         "--grant-guild",
@@ -62,7 +68,7 @@ async def run() -> None:
         print(f"Restored database from {args.restore}")
         return
 
-    if getattr(args, "create_user", None) or getattr(args, "user", None):
+    if getattr(args, "create_user", None) or getattr(args, "user", None) or getattr(args, "make_owner", None):
         await manage_accounts(args)
         return
 
@@ -72,6 +78,8 @@ async def run() -> None:
     if getattr(settings, "dashboard_enabled", False):
         accounts = await AccountStore.connect(settings.database_url)
         await bootstrap_admin(accounts, settings)
+        accounts.staff = StaffStore(accounts.pool, derive_pepper(settings))
+        await bootstrap_owner(accounts, os.getenv("STAFF_OWNER_USERNAME", ""))
     bot = SentinelBot(settings, database, accounts)
     try:
         await bot.start(settings.discord_token)
@@ -95,6 +103,22 @@ async def bootstrap_admin(accounts: AccountStore, settings: Settings) -> None:
     )
 
 
+async def bootstrap_owner(accounts: AccountStore, username: str) -> None:
+    """Designate STAFF_OWNER_USERNAME as the portal Owner if the portal has no Owner yet."""
+    username = username.strip()
+    if not username:
+        return
+    staff = accounts.staff
+    if await staff.pool.fetchval("SELECT 1 FROM staff_profiles WHERE position = 'owner'"):
+        return
+    user = await staff.find_user(username)
+    if user is None:
+        logging.getLogger(__name__).warning("STAFF_OWNER_USERNAME %r has no account yet", username)
+        return
+    await staff.ensure_owner(user["id"])
+    logging.getLogger(__name__).info("Designated %r as staff-portal Owner", username)
+
+
 async def manage_accounts(args: argparse.Namespace) -> None:
     load_dotenv()
     database_url = os.getenv("DATABASE_URL", "").strip()
@@ -102,7 +126,14 @@ async def manage_accounts(args: argparse.Namespace) -> None:
         raise SystemExit("DATABASE_URL is required")
     accounts = await AccountStore.connect(database_url)
     try:
-        if args.create_user:
+        if args.make_owner:
+            staff = StaffStore(accounts.pool, derive_pepper(Settings.from_env()))
+            user = await staff.find_user(args.make_owner)
+            if user is None:
+                raise SystemExit(f"No such user: {args.make_owner}")
+            await staff.ensure_owner(user["id"])
+            print(f"{user['username']} is now the Owner; they issue their own Staff ID on first portal visit.")
+        elif args.create_user:
             password = os.getenv("SENTINEL_NEW_PASSWORD") or getpass.getpass("Password: ")
             user = await accounts.create_user(
                 args.create_user,
