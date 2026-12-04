@@ -4,8 +4,11 @@ import asyncio
 import hashlib
 import hmac
 import html
+import json
 import logging
 import secrets
+import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from contextlib import asynccontextmanager
 from typing import AsyncIterator, Protocol
@@ -274,6 +277,42 @@ def create_dashboard_app(
     @app.get("/health")
     async def health() -> dict[str, str]:
         return {"status": "ok"}
+
+    started_at = time.monotonic()
+    public_cache: dict[str, object] = {"at": 0.0, "body": None}
+
+    @app.get("/api/public-stats")
+    async def public_stats() -> Response:
+        """Aggregate, non-identifying live stats for the public website.
+
+        Deliberately omits server counts and any per-server data.
+        """
+        now = time.monotonic()
+        if public_cache["body"] is None or now - float(public_cache["at"]) > 15:
+            totals = {"events": 0, "alerts": 0}
+            try:
+                since = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat()
+                totals = await database.public_activity_totals(since)
+            except Exception:  # stats must never break the page
+                logging.getLogger(__name__).warning("public stats unavailable", exc_info=True)
+            latency = getattr(bot, "latency", None)
+            online = isinstance(latency, (int, float)) and latency == latency
+            public_cache["body"] = json.dumps({
+                "status": "operational" if online else "degraded",
+                "latency_ms": round(latency * 1000) if online else None,
+                "uptime_seconds": int(now - started_at),
+                "events_24h": totals["events"],
+                "alerts_24h": totals["alerts"],
+            })
+            public_cache["at"] = now
+        return Response(
+            str(public_cache["body"]),
+            media_type="application/json",
+            headers={
+                "Access-Control-Allow-Origin": "*",
+                "Cache-Control": "public, max-age=15",
+            },
+        )
 
     @app.get("/static/{name}")
     async def static_file(name: str) -> FileResponse:

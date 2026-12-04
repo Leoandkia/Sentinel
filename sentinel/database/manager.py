@@ -247,6 +247,23 @@ class Database:
                 results.append(item)
             return results
 
+    async def public_activity_totals(self, since_iso: str) -> dict[str, int]:
+        """Aggregate counts across all servers since a timestamp (no per-server data)."""
+        async with aiosqlite.connect(self.path) as db:
+            result: dict[str, int] = {}
+            for table, key in (
+                ("audit_events", "events"),
+                ("activity_events", "events_activity"),
+                ("incidents", "alerts"),
+            ):
+                cursor = await db.execute(
+                    f"SELECT COUNT(*) FROM {table} WHERE created_at >= ?", (since_iso,)
+                )
+                row = await cursor.fetchone()
+                result[key] = int(row[0])
+            result["events"] += result.pop("events_activity")
+            return result
+
     async def get_counts(self, guild_id: int) -> dict[str, int]:
         async with aiosqlite.connect(self.path) as db:
             result: dict[str, int] = {}

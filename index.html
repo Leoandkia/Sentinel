@@ -25,6 +25,16 @@
         <a class="nav-optional" href="#protection">Protection</a>
         <a class="nav-optional" href="#how-it-works">How it works</a>
         <a class="nav-optional" href="#contact">Community</a>
+        <a class="nav-optional" href="#live">Live</a>
+        <details class="nav-menu">
+          <summary>Info &amp; legal <span aria-hidden="true">▾</span></summary>
+          <div class="nav-menu-panel">
+            <a href="privacy.html">Privacy Policy</a>
+            <a href="terms.html">Terms of Service</a>
+            <a href="apply.html">Applications</a>
+            <a href="https://discord.gg/wT2kntxzqs" target="_blank" rel="noopener noreferrer">Support ↗</a>
+          </div>
+        </details>
         <a class="nav-button" href="https://sentinel-production-095030ef.up.railway.app/dashboard">Open dashboard <span aria-hidden="true">↗</span></a>
       </div>
     </nav>
@@ -84,6 +94,19 @@
         <span class="hero-footer-item"><i aria-hidden="true"></i>Spam &amp; links</span>
         <span class="hero-footer-item"><i aria-hidden="true"></i>Server changes</span>
         <span class="hero-footer-item"><i aria-hidden="true"></i>Moderator controls</span>
+      </div>
+    </section>
+
+    <section class="section-wrap live-section" id="live" aria-labelledby="live-title">
+      <div class="live-head">
+        <span class="eyebrow">Live right now</span>
+        <h2 id="live-title">A quiet look at <span>what Sentinel is doing.</span></h2>
+      </div>
+      <div class="live-grid" aria-live="polite">
+        <div class="live-card"><span class="live-label">Status</span><strong id="live-status"><i class="live-dot" aria-hidden="true"></i>Checking…</strong></div>
+        <div class="live-card"><span class="live-label">Events reviewed, last 24h</span><strong id="live-events">—</strong></div>
+        <div class="live-card"><span class="live-label">Alerts raised, last 24h</span><strong id="live-alerts">—</strong></div>
+        <div class="live-card"><span class="live-label">Response time</span><strong id="live-latency">—</strong></div>
       </div>
     </section>
 
@@ -178,8 +201,29 @@
         <a href="https://github.com/Leoandkia/Sentinel" target="_blank" rel="noopener noreferrer">GitHub</a>
         <a href="terms.html">Terms</a>
         <a href="privacy.html">Privacy</a>
+        <a href="apply.html">Applications</a>
       </nav>
     </div>
   </footer>
+  <script>
+  (function () {
+    var API = "https://sentinel-production-095030ef.up.railway.app/api/public-stats";
+    var $ = function (id) { return document.getElementById(id); };
+    var fmt = function (n) { return Number(n).toLocaleString(); };
+    function render(d) {
+      var ok = d && d.status === "operational";
+      $("live-status").innerHTML = '<i class="live-dot' + (ok ? "" : " live-dot-warn") + '" aria-hidden="true"></i>' + (ok ? "Operational" : "Degraded");
+      $("live-events").textContent = fmt(d.events_24h);
+      $("live-alerts").textContent = fmt(d.alerts_24h);
+      $("live-latency").textContent = d.latency_ms == null ? "—" : d.latency_ms + " ms";
+    }
+    function load() {
+      fetch(API, { cache: "no-store" }).then(function (r) { return r.json(); }).then(render).catch(function () {
+        $("live-status").innerHTML = '<i class="live-dot live-dot-warn" aria-hidden="true"></i>Unavailable';
+      });
+    }
+    load(); setInterval(load, 30000);
+  })();
+  </script>
 </body>
 </html>
