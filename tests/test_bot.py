@@ -106,6 +106,7 @@ class SentinelBotTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(
                     {command.name for command in bot.tree.get_commands()},
                     {
+                        "intel",
                         "sentinel-status",
                         "sentinel-report",
                         "sentinel-staff-add",

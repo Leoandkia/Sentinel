@@ -395,6 +395,14 @@ def shell(page: Page, title: str, body: str, active: str, script: str = "") -> s
         if page.is_admin
         else ""
     )
+    intel_nav = (
+        '<div class="nav-divider"></div><div class="side-label">INTELLIGENCE</div>'
+        '<nav class="nav-links" aria-label="Global Intelligence">'
+        f'<a href="/intel" class="{"on" if active == "intel" else ""}">'
+        '<span class="nav-icon" aria-hidden="true">◈</span><span>Global Intelligence</span></a></nav>'
+        if page.extra.get("intel")
+        else ""
+    )
     staff_nav = ""
     staff_top = ""
     if page.extra.get("staff"):
@@ -417,7 +425,7 @@ def shell(page: Page, title: str, body: str, active: str, script: str = "") -> s
 <div class="side-label">WORKSPACE</div><nav class="nav-links" aria-label="Dashboard">
 <a href="/dashboard" class="{"on" if active == "servers" else ""}"><span class="nav-icon" aria-hidden="true">⌂</span><span>Servers</span></a>
 <a href="/account" class="{"on" if active == "account" else ""}"><span class="nav-icon" aria-hidden="true">◉</span><span>Account</span></a>{admin}
-</nav>{staff_nav}<div class="nav-divider"></div><div class="side-label">COMMUNITY</div>
+</nav>{intel_nav}{staff_nav}<div class="nav-divider"></div><div class="side-label">COMMUNITY</div>
 <nav class="nav-links" aria-label="Community"><a href="https://discord.gg/wT2kntxzqs" target="_blank"
 rel="noopener noreferrer"><span class="nav-icon" aria-hidden="true">↗</span><span>Discord support</span></a></nav></div>
 <div class="side-bottom"><div class="who"><span class="av">{esc(page.username[:1].upper())}</span>

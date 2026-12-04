@@ -31,6 +31,7 @@ from sentinel.accounts.store import (
 from sentinel.administration import pages
 from sentinel.administration.portal import Deps, register_portal
 from sentinel.database.manager import Database
+from sentinel.intelligence.dashboard import register_intel
 from sentinel.logging.categories import LOG_CATEGORIES
 from sentinel.monitoring.system import system_snapshot
 from sentinel.security.auth import DashboardLoginLimiter
@@ -273,6 +274,17 @@ def create_dashboard_app(
                 require_same_origin=require_same_origin, require_csrf=require_csrf,
             ),
         )
+
+    register_intel(
+        app,
+        bot=bot,
+        settings=settings,
+        staff=staff,
+        authenticate=authenticate_active,
+        parse_form=parse_form,
+        require_same_origin=require_same_origin,
+        require_csrf=require_csrf,
+    )
 
     @app.get("/health")
     async def health() -> dict[str, str]:
@@ -776,6 +788,8 @@ rel="noopener noreferrer">Join the Discord</a></div></section>
             connected=len(guilds),
         )
         profile = await staff.get_profile(session.user.id) if staff is not None else None
+        if profile or session.user.is_admin:
+            page.extra["intel"] = True
         if profile:
             page.extra["staff"] = True
             page.extra["position"] = str(profile["position"]).replace("_", " ").title()
