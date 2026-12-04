@@ -839,7 +839,7 @@ rel="noopener noreferrer">Join the Discord</a></div></section>
             saved=saved == "1",
         )
         return HTMLResponse(
-            pages.shell(page, data.name, pages.detail(page, data), "servers"),
+            pages.shell(page, data.name, pages.detail(page, data), "servers", pages.DETAIL_JS),
             headers=headers,
         )
 
@@ -862,6 +862,28 @@ rel="noopener noreferrer">Join the Discord</a></div></section>
         if raw_enabled not in {"true", "false"}:
             raise HTTPException(status_code=400, detail="Invalid protection state")
         await bot.set_protection_enabled(guild_id, feature, raw_enabled == "true")
+        return RedirectResponse(
+            f"/dashboard?guild_id={guild_id}&saved=1",
+            status_code=status.HTTP_303_SEE_OTHER,
+        )
+
+    @app.post("/settings/protection/all")
+    async def update_all_protections(
+        request: Request, session: Session = Depends(authenticate_active)
+    ) -> RedirectResponse:
+        require_same_origin(request)
+        form = await parse_form(request)
+        require_csrf(session, form)
+        try:
+            guild_id = int(form["guild_id"])
+        except (KeyError, ValueError) as error:
+            raise HTTPException(status_code=400, detail="Invalid server selection") from error
+        get_guild(guild_id, session)
+        raw_enabled = form.get("enabled")
+        if raw_enabled not in {"true", "false"}:
+            raise HTTPException(status_code=400, detail="Invalid protection state")
+        for feature in _PROTECTION_LABELS:
+            await bot.set_protection_enabled(guild_id, feature, raw_enabled == "true")
         return RedirectResponse(
             f"/dashboard?guild_id={guild_id}&saved=1",
             status_code=status.HTTP_303_SEE_OTHER,
