@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#090a0d">
+  <meta name="description" content="Apply to test Sentinel or join its moderation and staff team.">
+  <title>Applications — Sentinel</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="site-header">
+    <nav class="nav-wrap" aria-label="Main navigation">
+      <a class="brand" href="index.html" aria-label="Sentinel home">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none"><path d="M12 2.75 19 5.5v5.7c0 4.55-2.85 8.18-7 10.05-4.15-1.87-7-5.5-7-10.05V5.5l7-2.75Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="m8.8 12.1 2.1 2.1 4.4-4.7" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </span>
+        Sentinel
+      </a>
+      <div class="nav-links">
+        <a class="nav-optional" href="index.html#protection">Protection</a>
+        <a class="nav-optional" href="index.html#how-it-works">How it works</a>
+        <a class="nav-optional" href="index.html#live">Live</a>
+        <details class="nav-menu">
+          <summary>Info &amp; legal <span aria-hidden="true">▾</span></summary>
+          <div class="nav-menu-panel">
+            <a href="privacy.html">Privacy Policy</a>
+            <a href="terms.html">Terms of Service</a>
+            <a href="apply.html">Applications</a>
+            <a href="https://discord.gg/wT2kntxzqs" target="_blank" rel="noopener noreferrer">Support ↗</a>
+          </div>
+        </details>
+        <a class="nav-button" href="https://discord.gg/wT2kntxzqs" target="_blank" rel="noopener noreferrer">Get support <span aria-hidden="true">↗</span></a>
+      </div>
+    </nav>
+  </header>
+
+  <main class="legal-main">
+    <article class="legal-card">
+      <header class="legal-heading">
+        <span class="eyebrow">Join the team</span>
+        <h1>Applications</h1>
+        <p>Check which roles you are eligible for, then apply through our Discord.</p>
+      </header>
+      <div class="legal-copy">
+        <div class="role-grid">
+          <div class="role-card"><h3>Tester</h3><p>Try new features early and report bugs.</p><span class="role-age">Age 13+</span></div>
+          <div class="role-card"><h3>Moderator</h3><p>Help keep the community safe and answer reports.</p><span class="role-age">Age 16+</span></div>
+          <div class="role-card"><h3>Staff</h3><p>Work on the team with elevated responsibility.</p><span class="role-age">Age 18+</span></div>
+        </div>
+        <h2>Check your eligibility</h2>
+        <form class="apply-form" id="eligibility" novalidate>
+          <label>Role
+            <select id="role">
+              <option value="13">Tester</option>
+              <option value="16">Moderator</option>
+              <option value="18">Staff</option>
+            </select>
+          </label>
+          <label>Your age
+            <input id="age" type="number" inputmode="numeric" min="1" max="120" required>
+          </label>
+          <button class="button" type="submit">Check eligibility</button>
+          <p id="result" class="apply-result" role="status"></p>
+        </form>
+        <p>Full application forms are coming soon. For now, eligible applicants can open a ticket in our <a href="https://discord.gg/wT2kntxzqs" target="_blank" rel="noopener noreferrer">Discord</a>. Age is self-reported and may be verified.</p>
+      </div>
+    </article>
+  </main></main>
+
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <p>© 2026 Sentinel Labs. Not affiliated with or endorsed by Discord.</p>
+      <nav class="footer-links" aria-label="Footer navigation">
+        <a href="index.html">Home</a>
+        <a href="privacy.html">Privacy</a>
+        <a href="https://github.com/Leoandkia/Sentinel" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </nav>
+    </div>
+  </footer>
+<script>
+document.getElementById("eligibility").addEventListener("submit", function (e) {
+  e.preventDefault();
+  var min = +document.getElementById("role").value, age = +document.getElementById("age").value;
+  var out = document.getElementById("result"), name = document.getElementById("role").selectedOptions[0].text;
+  if (!age || age < 1) { out.textContent = "Enter your age to continue."; out.className = "apply-result"; return; }
+  if (age >= min) { out.textContent = "You meet the age requirement for " + name + ". Open a ticket in our Discord to apply."; out.className = "apply-result ok"; }
+  else { out.textContent = name + " requires age " + min + "+. You can apply once you meet it."; out.className = "apply-result no"; }
+});
+</script>
+</body>
+</html>

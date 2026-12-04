@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import tempfile
+import json
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -468,3 +469,21 @@ class DiscordLoginTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.headers["location"], "/account?error=discord_link_expired")
         self.assertEqual(self.accounts.link_calls, [])
 
+
+
+class PublicStatsTests(unittest.IsolatedAsyncioTestCase):
+    async def test_public_stats_has_no_server_count(self) -> None:
+        class Db:
+            async def public_activity_totals(self, since):
+                return {"events": 42, "alerts": 3}
+
+        app = create_dashboard_app(
+            SimpleNamespace(guilds=[1, 2, 3], latency=0.05), Db(), SimpleNamespace(), SimpleNamespace()
+        )
+        route = next(r for r in app.routes if getattr(r, "path", None) == "/api/public-stats")
+        response = await route.endpoint()
+        data = json.loads(response.body)
+        self.assertEqual(data["events_24h"], 42)
+        self.assertEqual(data["status"], "operational")
+        self.assertNotIn("guilds", json.dumps(data))
+        self.assertNotIn("servers", json.dumps(data))
