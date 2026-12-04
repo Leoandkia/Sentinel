@@ -26,6 +26,15 @@ logger = logging.getLogger(__name__)
 # permission -> (label shown in the editor)
 EDITABLE = [p for p in rbac.PERMISSIONS if p not in rbac.OWNERSHIP_ONLY]
 
+# Audit log category filters: label, and the audit actions each one matches (empty = all).
+_AUDIT_LABELS = {
+    "all": ("All activity", ()),
+    "access": ("Staff access", ("Add staff member", "Remove staff member", "Change Staff ID status", "Change account status")),
+    "permissions": ("Permissions and permits", ("Update staff permissions", "Create permit", "Change permit state")),
+    "incidents": ("Security incidents", ("Resolve incident",)),
+}
+_AUDIT_CATEGORIES = {key: actions for key, (_, actions) in _AUDIT_LABELS.items()}
+
 
 class PortalRedirect(Exception):
     def __init__(self, url: str, clear_staff_cookie: bool = False) -> None:
@@ -304,26 +313,64 @@ def register_portal(app: FastAPI, deps: Deps) -> None:
         wide = a.can("audit.view") or a.is_ownership
         days = await staff.activity_by_day(None if wide else a.user_id)
         guilds = list(getattr(deps.bot, "guilds", []))
+        members = sum(getattr(g, "member_count", 0) or 0 for g in guilds)
         sysinfo = system_snapshot()
-        stats = [ui.stat("Connected servers", len(guilds), f"{sum(getattr(g, 'member_count', 0) or 0 for g in guilds):,} members"),
-                 ui.stat("Staff accounts", c["staff"], f"{c['live_sessions']} online now"),
-                 ui.stat("Active permits", c["active_permits"], f"{c['pending_permits']} awaiting approval")]
-        if a.can("security.view"):
-            stats.insert(1, ui.stat("Open incidents", c["open_incidents"], f"{c['failed_24h']} failed ID attempts / 24h",
-                                    "warn" if c["open_incidents"] else "good"))
+        latency = getattr(deps.bot, "latency", None)
+        has_latency = isinstance(latency, float) and latency == latency
+        connected = bool(guilds) or has_latency
+        hour = datetime.now(timezone.utc).hour
+        greeting = "Good morning" if hour < 12 else "Good afternoon" if hour < 18 else "Good evening"
+        open_n, failed = c["open_incidents"], c["failed_24h"]
+
+        if not a.can("security.view"):
+            status_html = f'{pill("Restricted", "pending")}<p class="muted" style="margin:10px 0 0">Your role cannot view security incidents.</p>'
+        elif open_n:
+            status_html = f'{pill("Action needed", "critical")}<p style="margin:10px 0 0">{open_n} open incident{"s" if open_n != 1 else ""} waiting for review.</p>'
+        elif failed:
+            status_html = f'{pill("Monitoring", "pending")}<p style="margin:10px 0 0">No open incidents, but {failed} failed ID attempt{"s" if failed != 1 else ""} in the last 24 hours.</p>'
         else:
-            stats.insert(1, ui.stat("System CPU", f"{sysinfo['cpu_percent']:.0f}%", f"memory {sysinfo['memory_percent']:.0f}%"))
-        body = ui.header("Overview", "Command overview", "Live state of the bot, staff and security posture.")
-        body += f'<div class="grid g4">{"".join(stats)}</div><div class="grid g2" style="margin-top:14px">'
+            status_html = f'{pill("Secure", "active")}<p style="margin:10px 0 0">No open incidents and no failed ID attempts in the last 24 hours.</p>'
+
+        stats = [ui.stat("Connected servers", len(guilds), "Discord servers Sentinel guards"),
+                 ui.stat("Members protected", f"{members:,}", "Across connected servers"),
+                 ui.stat("Staff online", c["live_sessions"], f"of {c['staff']} staff accounts")]
+        if a.can("security.view"):
+            stats.insert(2, ui.stat("Active incidents", open_n, f"{c['reviewing']} under review", "warn" if open_n else "good"))
+        else:
+            stats.insert(2, ui.stat("Active permits", c["active_permits"], f"{c['pending_permits']} awaiting approval"))
+
+        tools = [(n, h) for k, n, _, h, p in ui.SECTIONS if p and a.can(p) and k != "overview"]
+        quick = "".join(f'<a class="btn" href="{h}">{esc(n)}</a>' for n, h in tools[:6])
+
+        body = (f'<div class="card welcome"><div><span class="eyebrow">{esc(rbac.label(a.position))} · {esc(a.department)}</span>'
+                f'<h1>{greeting}, {esc(a.username)}</h1><p class="sub">Here is where your Discord communities stand right now.</p></div>'
+                f'<div class="row">{quick}</div></div>')
+        body += f'<div class="grid g4" style="margin-top:14px">{"".join(stats)}</div>'
+        body += '<div class="grid g2" style="margin-top:14px">'
+        body += f'<div class="card"><span class="eyebrow">Overall security</span><div style="margin-top:8px">{status_html}</div></div>'
+        bot_pill = pill("Connected", "active") if connected else pill("Not connected", "critical")
+        latency_txt = f"{latency * 1000:.0f} ms gateway latency" if has_latency else "Gateway latency unavailable"
+        body += (f'<div class="card"><span class="eyebrow">Bot and server health</span><div class="row" style="margin:10px 0">{bot_pill}<span class="muted">{esc(latency_txt)}</span></div>'
+                 f'<label>CPU · {sysinfo["cpu_percent"]:.0f}%<div class="bar"><i style="width:{min(sysinfo["cpu_percent"], 100):.0f}%"></i></div></label>'
+                 f'<label style="margin-top:10px">Memory · {sysinfo["memory_percent"]:.0f}%<div class="bar"><i style="width:{min(sysinfo["memory_percent"], 100):.0f}%"></i></div></label></div>')
+        body += "</div>"
+
+        body += '<div class="grid g2" style="margin-top:14px">'
         body += f'<div class="card"><h2>{"Staff activity" if wide else "Your activity"} · 14 days</h2>{ui.chart(days)}<p class="dim" style="font-size:11px;margin:10px 0 0">Gold: permitted actions. Red: blocked attempts.</p></div>'
         if a.can("security.view"):
             incidents = await staff.list_incidents(limit=5)
             rows = [[f'<a href="/portal/security#i{i["id"]}">#{i["id"]}</a>', esc(i["username"]), esc(i["action"]), pill(i["severity"]), pill(i["status"])] for i in incidents]
-            body += f'<div class="card"><h2>Recent incidents</h2>{ui.table(["#", "Staff", "Action", "Severity", "Status"], rows, "No incidents. Everything is quiet.")}</div>'
+            body += f'<div class="card"><h2>Recent security incidents</h2>{ui.table(["#", "Staff", "Action", "Severity", "Status"], rows, "No incidents. Everything is quiet.")}</div>'
         else:
-            tools = [(n, h) for k, n, _, h, p in ui.SECTIONS if p and a.can(p) and k != "overview"]
-            body += '<div class="card"><h2>Your tools</h2><div class="row">' + "".join(f'<a class="btn" href="{h}">{esc(n)}</a>' for n, h in tools) + "</div></div>"
+            body += '<div class="card"><h2>Your tools</h2><div class="row">' + quick + "</div></div>"
         body += "</div>"
+
+        if a.can("audit.view"):
+            recent = await staff.list_audit(6, 0, "", "desc")
+            rows = [[esc(when(e["at"])), esc(e["actor_label"]), f'<span class="mono">{esc(e["action"])}</span>',
+                     esc(f'{e["target_type"] or ""} {e["target_id"] or ""}'.strip() or "—")] for e in recent]
+            body += (f'<div class="card" style="margin-top:14px"><div class="row" style="justify-content:space-between"><h2>Recent audit activity</h2>'
+                     f'<a class="btn sm" href="/portal/audit">Open audit log</a></div>{ui.table(["When", "Staff", "Action", "Target"], rows, "No audit activity yet.")}</div>')
         return await page(ctx, request, "Overview", "overview", body)
 
     # ------------------------------------------------------------ staff portal
@@ -705,17 +752,27 @@ def register_portal(app: FastAPI, deps: Deps) -> None:
 
     # ------------------------------------------------------------------- audit
     @app.get("/portal/audit", response_class=HTMLResponse)
-    async def audit(request: Request, q: str = Query(default="", max_length=60), p: int = Query(default=0, ge=0, le=10000)) -> Response:
+    async def audit(request: Request, q: str = Query(default="", max_length=60), p: int = Query(default=0, ge=0, le=10000),
+                    sort: str = Query(default="desc"), cat: str = Query(default="all")) -> Response:
         ctx = await get_ctx(request, "audit.view", "View audit logs")
-        entries = await staff.list_audit(50, p * 50, q)
+        sort = "asc" if sort == "asc" else "desc"
+        actions = _AUDIT_CATEGORIES.get(cat, ())
+        entries = await staff.list_audit(50, p * 50, q, sort, actions)
+        qs = f"q={esc(q)}&sort={sort}&cat={cat if cat in _AUDIT_CATEGORIES else 'all'}"
+        chips = "".join(
+            f'<a class="btn sm {"primary" if cat == key else ""}" href="/portal/audit?cat={key}&sort={sort}&q={esc(q)}">{esc(label)}</a>'
+            for key, (label, _) in _AUDIT_LABELS.items())
+        sort_toggle = (f'<a class="btn sm" href="/portal/audit?{qs.replace("sort=" + sort, "sort=" + ("desc" if sort == "asc" else "asc"))}">'
+                       f'{"Oldest first" if sort == "desc" else "Newest first"}</a>')
         ok, count, bad = await staff.verify_audit_chain()
         rows = [[f'<span class="mono">{e["seq"]}</span>', esc(when(e["at"])), esc(e["actor_label"]), f'<span class="mono">{esc(e["action"])}</span>',
                  esc(f'{e["target_type"] or ""} {e["target_id"] or ""}'), f'<span class="dim mono">{esc(str(e["detail"])[:140])}</span>', f'<span class="dim">{esc(e["ip"] or "")}</span>'] for e in entries]
         integrity = (pill(f"chain intact · {count} entries", "active") if ok else pill(f"TAMPERING DETECTED at entry {bad}", "critical"))
-        nav = (f'<a class="btn sm" href="/portal/audit?q={esc(q)}&p={max(p - 1, 0)}">Newer</a> <a class="btn sm" href="/portal/audit?q={esc(q)}&p={p + 1}">Older</a>')
+        nav = (f'<a class="btn sm" href="/portal/audit?{qs}&p={max(p - 1, 0)}">Previous page</a> <a class="btn sm" href="/portal/audit?{qs}&p={p + 1}">Next page</a>')
         body = ui.header("Audit Logs", "Immutable audit log", "Every security-relevant action is appended to a hash-chained log. The database rejects edits and deletes.")
         body += (f'<div class="card"><div class="row" style="justify-content:space-between"><form class="row" method="get"><input name="q" value="{esc(q)}" placeholder="Search action, actor or target id" style="min-width:260px">'
-                 f'<button class="btn" type="submit">Search</button></form>{integrity}</div><br>{ui.table(["#", "When", "Actor", "Action", "Target", "Detail", "IP"], rows, "No entries match.")}<div class="row" style="margin-top:12px">{nav}</div></div>')
+                 f'<input type="hidden" name="cat" value="{esc(cat)}"><input type="hidden" name="sort" value="{sort}"><button class="btn" type="submit">Search</button></form>{integrity}</div>'
+                 f'<div class="row" style="margin:14px 0">{chips}{sort_toggle}</div>{ui.table(["#", "When", "Actor", "Action", "Target", "Detail", "IP"], rows, "No entries match.")}<div class="row" style="margin-top:12px">{nav}</div></div>')
         return await page(ctx, request, "Audit Logs", "audit", body)
 
     # ----------------------------------------------------------- bot / servers

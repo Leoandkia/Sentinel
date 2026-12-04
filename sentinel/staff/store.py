@@ -102,11 +102,15 @@ class StaffStore:
         async with self.pool.acquire() as conn, conn.transaction():
             await self._audit(conn, actor, action, **kwargs)
 
-    async def list_audit(self, limit: int = 100, offset: int = 0, search: str = "") -> list[dict]:
+    async def list_audit(self, limit: int = 100, offset: int = 0, search: str = "", order: str = "desc",
+                         actions: tuple[str, ...] = ()) -> list[dict]:
+        direction = "ASC" if order == "asc" else "DESC"
         rows = await self.pool.fetch(
             "SELECT * FROM staff_audit_log WHERE ($3 = '' OR action ILIKE '%'||$3||'%' "
-            "OR actor_label ILIKE '%'||$3||'%' OR target_id = $3) ORDER BY seq DESC LIMIT $1 OFFSET $2",
-            limit, offset, search,
+            "OR actor_label ILIKE '%'||$3||'%' OR target_id = $3) "
+            "AND (cardinality($4::text[]) = 0 OR action = ANY($4::text[])) "
+            f"ORDER BY seq {direction} LIMIT $1 OFFSET $2",
+            limit, offset, search, list(actions),
         )
         return [dict(r) for r in rows]
 

@@ -23,6 +23,9 @@ a{color:inherit;text-decoration:none}button,input,select,textarea{font:inherit}
 .side a.nav:hover{background:var(--s2);color:var(--text);transform:translateX(2px)}
 .side a.nav.on{background:linear-gradient(90deg,#e8b84a24,transparent);color:var(--a);box-shadow:inset 2px 0 0 var(--a)}
 .side a.nav svg{width:18px;height:18px;flex:none}
+.welcome{display:flex;justify-content:space-between;align-items:center;gap:18px;flex-wrap:wrap;background:radial-gradient(500px 200px at 0 0,#e8b84a1a,transparent 70%),linear-gradient(180deg,var(--s2),var(--s1))}
+.welcome h1{margin:2px 0 4px}.welcome .sub{margin:0}
+.side .group{font-size:10px;letter-spacing:.16em;text-transform:uppercase;color:var(--dim);font-weight:800;padding:14px 12px 4px}
 .side .gap{flex:1}.side .sep{height:1px;background:var(--line);margin:8px 6px}
 .badge-n{margin-left:auto;background:var(--red);color:#1a0508;border-radius:999px;font-size:11px;font-weight:800;padding:0 7px;min-width:20px;text-align:center}
 .badge-n:empty,.badge-n[data-n="0"]{display:none}
@@ -109,6 +112,15 @@ SECTIONS = [
     ("ownership", "Ownership Control Center", "ownership", "/portal/ownership", "ownership.center"),
 ]
 
+# Sidebar groups, in display order. Keys match SECTIONS.
+NAV_GROUPS = [
+    ("Overview", ["overview"]),
+    ("Security Center", ["security"]),
+    ("Administration", ["staff", "manage", "permits", "audit", "ownership"]),
+    ("Server Management", ["bot", "servers"]),
+    ("Account", ["account"]),
+]
+
 JS = """
 document.querySelectorAll('[data-confirm]').forEach(function(el){el.addEventListener('click',function(e){if(!confirm(el.dataset.confirm))e.preventDefault()})});
 var t=document.getElementById('menu');if(t)t.addEventListener('click',function(){document.body.classList.toggle('open')});
@@ -167,16 +179,20 @@ def post_button(view: View, action: str, label: str, fields: dict, cls: str = ""
 
 def shell(view: View, title: str, active: str, body: str, flash: str = "", error: bool = False) -> str:
     nav = []
-    for key, name, ic, href, permission in SECTIONS:
-        if not view.can(permission):
+    allowed = {key: (name, ic, href) for key, name, ic, href, permission in SECTIONS if view.can(permission)}
+    for group, keys in NAV_GROUPS:
+        items = [k for k in keys if k in allowed]
+        if not items:
             continue
-        badge = ""
-        if key == "security":
-            badge = f'<span class="badge-n" data-badge="alerts" data-n="{view.open_incidents}">{view.open_incidents or ""}</span>'
-        if key == "staff":
-            badge = f'<span class="badge-n" data-badge="notes" data-n="{view.unread}">{view.unread or ""}</span>'
-        sep = '<div class="sep"></div>' if key == "ownership" else ""
-        nav.append(f'{sep}<a class="nav {"on" if key == active else ""}" href="{href}">{icon(ic)}<span>{name}</span>{badge}</a>')
+        nav.append(f'<div class="group">{esc(group)}</div>')
+        for key in items:
+            name, ic, href = allowed[key]
+            badge = ""
+            if key == "security":
+                badge = f'<span class="badge-n" data-badge="alerts" data-n="{view.open_incidents}">{view.open_incidents or ""}</span>'
+            if key == "staff":
+                badge = f'<span class="badge-n" data-badge="notes" data-n="{view.unread}">{view.unread or ""}</span>'
+            nav.append(f'<a class="nav {"on" if key == active else ""}" href="{href}">{icon(ic)}<span>{name}</span>{badge}</a>')
     notice = f'<div class="flash {"err" if error else ""}" role="status">{esc(flash)}</div>' if flash else ""
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="dark"><meta name="robots" content="noindex"><title>{esc(title)} · Sentinel Staff</title>
