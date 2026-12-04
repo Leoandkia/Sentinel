@@ -129,6 +129,7 @@ class SentinelBot(discord.Client):
             rate_window_seconds=settings.intel_rate_window_seconds,
             retention_days=settings.intel_retention_days,
             fetch_user=self.fetch_user,
+            guilds=lambda: list(self.guilds),
         )
         self._background_tasks: list[asyncio.Task[None]] = []
         self.background_task_statuses: dict[str, str] = {}

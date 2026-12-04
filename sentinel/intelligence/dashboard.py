@@ -151,6 +151,11 @@ def render_lookup(found: Lookup, csrf: str, manage: bool) -> str:
             meta.append(f"<dt>Account</dt><dd>{esc(identity['name'])}{' (bot)' if identity.get('bot') else ''}</dd>")
         meta.append(f"<dt>Created</dt><dd>{esc(identity['created_at'].strftime('%Y-%m-%d'))}</dd>")
     blocks = [f'<div class="panel"><h2>Identity</h2><dl>{"".join(meta)}</dl></div>']
+    if found.servers is not None:
+        rows = [[esc(s["name"]), f'<code>{s["id"]}</code>', esc(s["members"]), esc((s["joined_at"] or "—")[:10])]
+                for s in found.servers]
+        blocks.append(f'<div class="panel"><h2>Servers with this account ({len(found.servers)})</h2>'
+                      f'{table("t-srv", ["Server", "Server ID", "Members", "Joined"], rows, "Not in any server Sentinel is in.")}</div>')
     if found.blacklist:
         blocks.append(f'<div class="panel"><h2>Blacklisted</h2>{table("t-bl", _REPORT_HEADERS, _report_rows(found.blacklist))}</div>')
     blocks.append(f'<div class="panel"><h2>Verified reports ({len(found.verified)})</h2>'
@@ -586,7 +591,8 @@ def register_intel(
             identity["created_at"] = identity["created_at"].isoformat()
         return JSONResponse(
             {"user_id": str(target), "identity": identity or None, "verified": found.verified,
-             "unverified": found.unverified, "blacklist": found.blacklist},
+             "unverified": found.unverified, "blacklist": found.blacklist,
+             "servers": found.servers},
             headers={"Cache-Control": "no-store"},
         )
 

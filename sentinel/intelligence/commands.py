@@ -62,6 +62,13 @@ def format_lookup(found: Lookup) -> str:
     lines.extend(_report_line(r) for r in found.verified[:5])
     lines.append(f"\n**Unverified reports ({len(found.unverified)})** — not reviewed by staff, treat with caution")
     lines.extend(_report_line(r) for r in found.unverified[:5])
+    if found.servers is not None:
+        lines.append(f"\n**Servers Sentinel shares with this account ({len(found.servers)})**")
+        lines.extend(f"{discord.utils.escape_markdown(s['name'])} (`{s['id']}`)" for s in found.servers[:25])
+        if len(found.servers) > 25:
+            lines.append(f"…and {len(found.servers) - 25} more (see the dashboard)")
+        if not found.servers:
+            lines.append("None.")
     if not (found.verified or found.unverified or found.blacklist):
         lines.append("\nNo reports on record.")
     return "\n".join(lines)
