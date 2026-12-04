@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 import discord
 from discord import app_commands
 
+from sentinel.security.authz import manages_guild
 from sentinel.ui_components import EmbedLayoutView
 
 if TYPE_CHECKING:
@@ -229,7 +230,7 @@ def register_verification_commands(bot: SentinelBot) -> None:
         if guild is None or not isinstance(member, discord.Member):
             await _respond(interaction, "Run this command inside a server.")
             return
-        if not member.guild_permissions.manage_guild:
+        if not await manages_guild(member):
             await _respond(interaction, "Manage Server permission is required.")
             return
         bot_member = guild.me
@@ -346,7 +347,7 @@ def register_verification_commands(bot: SentinelBot) -> None:
         if guild is None or not isinstance(member, discord.Member):
             await _respond(interaction, "Run this command inside a server.")
             return
-        if not member.guild_permissions.manage_guild:
+        if not await manages_guild(member):
             await _respond(interaction, "Manage Server permission is required.")
             return
         await interaction.response.defer(ephemeral=True, thinking=True)

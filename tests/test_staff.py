@@ -61,6 +61,42 @@ class StaffStoreTests(unittest.IsolatedAsyncioTestCase):
         await self.staff.set_id_status(self.owner, ref, "activate", "", None)
         return raw
 
+    async def test_official_grant_revoke_and_owner_protection(self) -> None:
+        mod, owner_uid = self.users["mod"], self.users["owner"]
+        await self.pool.execute("UPDATE users SET discord_id=$2 WHERE id=$1", owner_uid, 9001)
+        await self.pool.execute("UPDATE users SET discord_id=$2 WHERE id=$1", self.users["rando"], 9002)
+        self.staff.protected_discord_ids = {9001}
+        # a manual moderator becomes an Official and gets the old position back on revoke
+        self.assertTrue(await self.staff.ensure_official(mod))
+        profile = await self.staff.get_profile(mod)
+        self.assertEqual((profile["position"], profile["source"], profile["prior_position"]),
+                         ("sentinel_official", "discord_role", "moderator"))
+        self.assertFalse(await self.staff.ensure_official(mod))
+        self.assertTrue(await self.staff.revoke_official(mod, "role removed"))
+        self.assertEqual((await self.staff.get_profile(mod))["position"], "moderator")
+        # a fresh Official gets a profile that must issue its own first ID; revoking removes it
+        rando = self.users["rando"]
+        await self.staff.ensure_official(rando)
+        self.assertTrue((await self.staff.get_profile(rando))["needs_initial_id"])
+        self.assertEqual((await self.staff.get_profile_by_discord(9002))["user_id"], rando)
+        self.assertTrue(await self.staff.revoke_official(rando, "role removed"))
+        self.assertIsNone(await self.staff.get_profile(rando))
+        # revoke never touches manual profiles or the owner
+        self.assertFalse(await self.staff.revoke_official(self.users["admin"], "x"))
+        self.assertFalse(await self.staff.revoke_official(owner_uid, "x"))
+        # nobody else can change, lock, remove or re-ID the protected owner
+        co = await self.actor("coowner")
+        for call in (
+            self.staff.update_staff(co, owner_uid, None, "x", [], [], None),
+            self.staff.set_account_status(co, owner_uid, "locked", "r", None),
+            self.staff.remove_staff(co, owner_uid, None),
+            self.staff.generate_id(co, owner_uid, True, "r", None),
+        ):
+            with self.assertRaises(EscalationError):
+                await call
+        actions = {r["action"] for r in await self.staff.list_audit(200)}
+        self.assertTrue({"staff.official_granted", "staff.official_revoked"} <= actions)
+
     async def test_owner_id_reset_allows_reissue_once_per_key(self) -> None:
         uid = self.users["owner"]
         first = await self.staff.generate_id(self.owner, uid, False, "initial", None, initial_owner=True)

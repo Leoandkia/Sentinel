@@ -38,6 +38,8 @@ class Lookup:
     verified: list[dict[str, Any]] = field(default_factory=list)
     unverified: list[dict[str, Any]] = field(default_factory=list)
     blacklist: list[dict[str, Any]] = field(default_factory=list)
+    # Servers Sentinel is in where this account is a member. Staff views only.
+    servers: list[dict[str, Any]] | None = None
 
 
 class RateLimiter:
@@ -107,7 +109,9 @@ class IntelService:
         rate_window_seconds: int = 3600,
         retention_days: int = 730,
         fetch_user: Callable[[int], Awaitable[Any]] | None = None,
+        guilds: Callable[[], list[Any]] | None = None,
     ) -> None:
+        self.guilds = guilds
         self.store = store
         self.enabled = enabled
         self.default_expiration_days = default_expiration_days
@@ -147,6 +151,24 @@ class IntelService:
         identity["display_name"] = getattr(user, "display_name", None)
         identity["bot"] = bool(getattr(user, "bot", False))
         return identity
+
+    async def mutual_servers(self, user_id: int) -> list[dict[str, Any]]:
+        """Every server Sentinel is in that this account is a member of."""
+        found: list[dict[str, Any]] = []
+        for guild in list(self.guilds() if self.guilds else []):
+            member = guild.get_member(user_id)
+            if member is None:
+                try:
+                    member = await guild.fetch_member(user_id)
+                except Exception:
+                    continue  # not a member, or Discord refused: skip this server
+            found.append({
+                "id": guild.id,
+                "name": str(guild.name),
+                "members": guild.member_count or 0,
+                "joined_at": member.joined_at.isoformat(timespec="seconds") if getattr(member, "joined_at", None) else None,
+            })
+        return sorted(found, key=lambda s: s["name"].lower())
 
     # ----------------------------------------------------------------- privacy
     @staticmethod
@@ -197,6 +219,8 @@ class IntelService:
                 result.verified.append(shown)
             elif shown["verification_status"] in _UNVERIFIED_GROUP:
                 result.unverified.append(shown)
+        if staff:
+            result.servers = await self.mutual_servers(user_id)
         if audit_actor is not None:
             await self.store.add_audit(audit_actor, viewer_guild_id, "lookup", str(user_id))
         return result

@@ -151,6 +151,11 @@ def render_lookup(found: Lookup, csrf: str, manage: bool) -> str:
             meta.append(f"<dt>Account</dt><dd>{esc(identity['name'])}{' (bot)' if identity.get('bot') else ''}</dd>")
         meta.append(f"<dt>Created</dt><dd>{esc(identity['created_at'].strftime('%Y-%m-%d'))}</dd>")
     blocks = [f'<div class="panel"><h2>Identity</h2><dl>{"".join(meta)}</dl></div>']
+    if found.servers is not None:
+        rows = [[esc(s["name"]), f'<code>{s["id"]}</code>', esc(s["members"]), esc((s["joined_at"] or "—")[:10])]
+                for s in found.servers]
+        blocks.append(f'<div class="panel"><h2>Servers with this account ({len(found.servers)})</h2>'
+                      f'{table("t-srv", ["Server", "Server ID", "Members", "Joined"], rows, "Not in any server Sentinel is in.")}</div>')
     if found.blacklist:
         blocks.append(f'<div class="panel"><h2>Blacklisted</h2>{table("t-bl", _REPORT_HEADERS, _report_rows(found.blacklist))}</div>')
     blocks.append(f'<div class="panel"><h2>Verified reports ({len(found.verified)})</h2>'
@@ -167,6 +172,7 @@ def register_intel(
     bot: Any,
     settings: Any,
     staff: Any,
+    authz: Any,
     authenticate: Callable[[Request], Awaitable[Any]],
     parse_form: Callable[[Request], Awaitable[dict[str, str]]],
     require_same_origin: Callable[[Request], None],
@@ -177,14 +183,12 @@ def register_intel(
 
     async def access(session: Any) -> tuple[bool, bool]:
         """(can view, can manage). Admins and active staff view; admins and servers.manage staff act."""
-        if session.user.is_admin:
-            return True, True
         if staff is None:
-            return False, False
-        profile = await staff.get_profile(session.user.id)
-        if not profile or profile["status"] != "active":
-            return False, False
-        return True, staff.actor_from_profile(profile).can("servers.manage")
+            return bool(session.user.is_admin), bool(session.user.is_admin)
+        profile = await authz.sync_profile(staff, session.user)
+        if profile and profile["status"] == "active":
+            return True, staff.actor_from_profile(profile).can("servers.manage")
+        return bool(session.user.is_admin), bool(session.user.is_admin)
 
     async def viewer(session: Any = Depends(authenticate)) -> tuple[Any, bool]:
         can_view, can_manage = await access(session)
@@ -586,7 +590,8 @@ def register_intel(
             identity["created_at"] = identity["created_at"].isoformat()
         return JSONResponse(
             {"user_id": str(target), "identity": identity or None, "verified": found.verified,
-             "unverified": found.unverified, "blacklist": found.blacklist},
+             "unverified": found.unverified, "blacklist": found.blacklist,
+             "servers": found.servers},
             headers={"Cache-Control": "no-store"},
         )
 

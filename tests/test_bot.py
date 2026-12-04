@@ -107,6 +107,7 @@ class SentinelBotTests(unittest.IsolatedAsyncioTestCase):
                     {command.name for command in bot.tree.get_commands()},
                     {
                         "intel",
+                        "sentinel-official",
                         "sentinel-status",
                         "sentinel-report",
                         "sentinel-staff-add",
