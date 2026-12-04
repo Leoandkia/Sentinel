@@ -35,6 +35,7 @@ from sentinel.intelligence.dashboard import register_intel
 from sentinel.logging.categories import LOG_CATEGORIES
 from sentinel.monitoring.system import system_snapshot
 from sentinel.security.auth import DashboardLoginLimiter
+from sentinel.security.authz import Authorizer, get_authorizer
 from sentinel.staff import rbac
 from sentinel.staff.store import StaffStore, derive_pepper
 
@@ -169,9 +170,15 @@ def create_dashboard_app(
         and getattr(settings, "discord_redirect_uri", "")
     )
 
+    authz = getattr(bot, "authz", None) or get_authorizer() or Authorizer.from_settings(
+        settings, database, lambda: list(getattr(bot, "guilds", []))
+    )
+
     async def authenticate(request: Request) -> Session:
         token = request.cookies.get(SESSION_COOKIE)
         session = await accounts.get_session(token) if token else None
+        if session is not None:
+            session = await authz.elevate_session(session)
         if session is None:
             raise HTTPException(
                 status_code=status.HTTP_303_SEE_OTHER,
@@ -185,15 +192,19 @@ def create_dashboard_app(
         staff = StaffStore(accounts.pool, derive_pepper(settings))
         accounts.staff = staff
 
+    if staff is not None:
+        authz.attach_staff(staff)
+
     async def optional_session(request: Request) -> Session | None:
         token = request.cookies.get(SESSION_COOKIE)
-        return await accounts.get_session(token) if token else None
+        session = await accounts.get_session(token) if token else None
+        return await authz.elevate_session(session) if session is not None else None
 
     async def authenticate_active(request: Request) -> Session:
         """Like authenticate, but refuses staff accounts locked pending a security review."""
         session = await authenticate(request)
         if staff is not None:
-            profile = await staff.get_profile(session.user.id)
+            profile = await authz.sync_profile(staff, session.user)
             if profile and profile["status"] != "active":
                 raise HTTPException(
                     status_code=403,
@@ -269,7 +280,7 @@ def create_dashboard_app(
         register_portal(
             app,
             Deps(
-                bot=bot, settings=settings, accounts=accounts, staff=staff,
+                bot=bot, settings=settings, accounts=accounts, staff=staff, authz=authz,
                 authenticate_session=optional_session, parse_form=parse_form,
                 require_same_origin=require_same_origin, require_csrf=require_csrf,
             ),
@@ -280,6 +291,7 @@ def create_dashboard_app(
         bot=bot,
         settings=settings,
         staff=staff,
+        authz=authz,
         authenticate=authenticate_active,
         parse_form=parse_form,
         require_same_origin=require_same_origin,
@@ -539,7 +551,7 @@ def create_dashboard_app(
             response.status_code = status.HTTP_502_BAD_GATEWAY
             return clear_oauth_cookies(response)
         bot_guilds = {item.id for item in bot.guilds}
-        is_owner = getattr(settings, "owner_user_id", None) == identity.id
+        is_owner = identity.id in authz.owner_ids
         guild_ids = frozenset(identity.managed_guild_ids & bot_guilds)
         if link_session is not None:
             try:
@@ -787,7 +799,7 @@ rel="noopener noreferrer">Join the Discord</a></div></section>
             system=system_snapshot(),
             connected=len(guilds),
         )
-        profile = await staff.get_profile(session.user.id) if staff is not None else None
+        profile = await authz.sync_profile(staff, session.user) if staff is not None else None
         if profile or session.user.is_admin:
             page.extra["intel"] = True
         if profile:

@@ -44,6 +44,8 @@ from sentinel.security.anti_spam import (
     timeout_seconds_for_strike,
 )
 from sentinel.security.auth import is_staff
+from sentinel.security.authz import Authorizer, is_trusted, manages_guild, set_authorizer
+from sentinel.integrations.official_commands import register_official_group
 from sentinel.security.threat_detection import ThreatDetector
 from sentinel.ui_components import embed_layout
 from sentinel.updates import read_latest_update
@@ -121,6 +123,8 @@ class SentinelBot(discord.Client):
         self.audit_monitor = AuditMonitor(
             database, settings, self.anti_nuke, self.alerts, self.protection_enabled
         )
+        self.authz = Authorizer.from_settings(settings, database, lambda: list(self.guilds))
+        set_authorizer(self.authz)
         self.intel_service = IntelService(
             IntelStore(database.path),
             enabled=settings.intel_enabled,
@@ -276,7 +280,7 @@ class SentinelBot(discord.Client):
             return None
 
         bot_member = guild.me
-        if not getattr(moderator.guild_permissions, permission):
+        if not (getattr(moderator.guild_permissions, permission) or await is_trusted(moderator)):
             await interaction.response.send_message(
                 view=embed_layout(_command_embed(
                     "Permission required",
@@ -414,7 +418,7 @@ class SentinelBot(discord.Client):
         async def sentinel_staff_add(
             interaction: discord.Interaction, member: discord.Member
         ) -> None:
-            if not interaction.guild or not interaction.user.guild_permissions.manage_guild:
+            if not interaction.guild or not await manages_guild(interaction.user):
                 await _send_embed_response(
                     interaction,
                     "Permission required",
@@ -435,7 +439,7 @@ class SentinelBot(discord.Client):
         async def sentinel_staff_remove(
             interaction: discord.Interaction, member: discord.Member
         ) -> None:
-            if not interaction.guild or not interaction.user.guild_permissions.manage_guild:
+            if not interaction.guild or not await manages_guild(interaction.user):
                 await _send_embed_response(
                     interaction,
                     "Permission required",
@@ -461,7 +465,7 @@ class SentinelBot(discord.Client):
         async def sentinel_staff_role_add(
             interaction: discord.Interaction, role: discord.Role
         ) -> None:
-            if not interaction.guild or not interaction.user.guild_permissions.manage_guild:
+            if not interaction.guild or not await manages_guild(interaction.user):
                 await _send_embed_response(
                     interaction,
                     "Permission required",
@@ -494,7 +498,7 @@ class SentinelBot(discord.Client):
         async def sentinel_staff_role_remove(
             interaction: discord.Interaction, role: discord.Role
         ) -> None:
-            if not interaction.guild or not interaction.user.guild_permissions.manage_guild:
+            if not interaction.guild or not await manages_guild(interaction.user):
                 await _send_embed_response(
                     interaction,
                     "Permission required",
@@ -514,7 +518,7 @@ class SentinelBot(discord.Client):
 
         @self.tree.command(name="sentinel-settings", description="Show configured protection thresholds")
         async def sentinel_settings(interaction: discord.Interaction) -> None:
-            if not interaction.guild or not interaction.user.guild_permissions.manage_guild:
+            if not interaction.guild or not await manages_guild(interaction.user):
                 await _send_embed_response(
                     interaction,
                     "Permission required",
@@ -564,7 +568,7 @@ class SentinelBot(discord.Client):
             interaction: discord.Interaction, channel: discord.TextChannel
         ) -> None:
             guild = interaction.guild
-            if not guild or not interaction.user.guild_permissions.manage_guild:
+            if not guild or not await manages_guild(interaction.user):
                 await _send_embed_response(
                     interaction,
                     "Permission required",
@@ -601,7 +605,7 @@ class SentinelBot(discord.Client):
             interaction: discord.Interaction, channel: discord.TextChannel
         ) -> None:
             guild = interaction.guild
-            if not guild or not interaction.user.guild_permissions.manage_guild:
+            if not guild or not await manages_guild(interaction.user):
                 await _send_embed_response(
                     interaction,
                     "Permission required",
@@ -636,7 +640,7 @@ class SentinelBot(discord.Client):
         )
         async def sentinel_clear_log_channel(interaction: discord.Interaction) -> None:
             guild = interaction.guild
-            if not guild or not interaction.user.guild_permissions.manage_guild:
+            if not guild or not await manages_guild(interaction.user):
                 await _send_embed_response(
                     interaction,
                     "Permission required",
@@ -674,7 +678,7 @@ class SentinelBot(discord.Client):
             channel: discord.TextChannel,
         ) -> None:
             guild = interaction.guild
-            if not guild or not interaction.user.guild_permissions.manage_guild:
+            if not guild or not await manages_guild(interaction.user):
                 await _send_embed_response(
                     interaction,
                     "Permission required",
@@ -715,7 +719,7 @@ class SentinelBot(discord.Client):
         @log_group.command(name="show", description="Show configured log channels")
         async def sentinel_logs_show(interaction: discord.Interaction) -> None:
             guild = interaction.guild
-            if not guild or not interaction.user.guild_permissions.manage_guild:
+            if not guild or not await manages_guild(interaction.user):
                 await _send_embed_response(
                     interaction,
                     "Permission required",
@@ -767,7 +771,7 @@ class SentinelBot(discord.Client):
             interaction: discord.Interaction, category: app_commands.Choice[str]
         ) -> None:
             guild = interaction.guild
-            if not guild or not interaction.user.guild_permissions.manage_guild:
+            if not guild or not await manages_guild(interaction.user):
                 await _send_embed_response(
                     interaction,
                     "Permission required",
@@ -1148,7 +1152,7 @@ class SentinelBot(discord.Client):
 
         @self.tree.command(name="sentinel-backup", description="Create an immediate database backup")
         async def sentinel_backup(interaction: discord.Interaction) -> None:
-            if not interaction.guild or not interaction.user.guild_permissions.manage_guild:
+            if not interaction.guild or not await manages_guild(interaction.user):
                 await _send_embed_response(
                     interaction,
                     "Permission required",
@@ -1177,9 +1181,12 @@ class SentinelBot(discord.Client):
         register_setup_command(self)
         register_verification_commands(self)
         register_intel_group(self)
+        register_official_group(self)
 
     async def setup_hook(self) -> None:
         await self.database.initialize()
+        await self.authz.initialize()
+        await self._load_application_owner()
         await self.intel_service.initialize()
         self.add_view(VerificationView(self))
         await self.tree.sync()
@@ -1285,6 +1292,10 @@ class SentinelBot(discord.Client):
 
     async def on_ready(self) -> None:
         logger.info("Sentinel connected as %s in %d guilds", self.user, len(self.guilds))
+        try:
+            await self.authz.reconcile()
+        except Exception:
+            logger.exception("Sentinel Official reconcile failed")
         if self._release_update_check_complete:
             return
         self._release_update_check_complete = True
@@ -1694,6 +1705,7 @@ class SentinelBot(discord.Client):
         )
         if (
             has_protected_permission
+            or await is_staff(member, self.settings, self.database)
             or await self.database.is_staff(guild.id, member.id)
             or await self.database.has_staff_role(
                 guild.id, {role.id for role in member.roles}
@@ -1839,6 +1851,10 @@ class SentinelBot(discord.Client):
     async def on_member_update(
         self, before: discord.Member, after: discord.Member
     ) -> None:
+        try:
+            await self._handle_official_role_change(before, after)
+        except Exception:
+            logger.exception("Sentinel Official role sync failed")
         before_ids = {role.id for role in before.roles}
         after_ids = {role.id for role in after.roles}
         added = sorted(after_ids - before_ids)
@@ -1955,6 +1971,62 @@ class SentinelBot(discord.Client):
             except (OSError, sqlite3.Error):
                 logger.exception("Scheduled database backup failed")
             await asyncio.sleep(self.settings.backup_interval_hours * 3600)
+
+    async def _load_application_owner(self) -> None:
+        """The Discord application's owner is always the bot owner, even when BOT_OWNER_ID is unset."""
+        try:
+            info = await self.application_info()
+            owner_id = info.team.owner_id if info.team else info.owner.id
+            if owner_id:
+                self.authz.add_owner(owner_id)
+        except Exception:
+            logger.warning("Could not read the Discord application owner; relying on BOT_OWNER_ID")
+        if not self.authz.owner_ids:
+            logger.warning("No bot owner is known: set BOT_OWNER_ID so owner-level access works")
+
+    async def _handle_official_role_change(
+        self, before: discord.Member, after: discord.Member
+    ) -> None:
+        guild = self.authz._guild()
+        if guild is None or after.guild.id != guild.id:
+            return
+        role = self.authz.official_role(guild)
+        if role is None:
+            return
+        had = any(r.id == role.id for r in before.roles)
+        has = any(r.id == role.id for r in after.roles)
+        if has and not had:
+            granter: int | None = None
+            try:
+                async for entry in guild.audit_logs(
+                    limit=10, action=discord.AuditLogAction.member_role_update
+                ):
+                    if entry.target is not None and entry.target.id == after.id and any(
+                        r.id == role.id for r in getattr(entry.after, "roles", [])
+                    ):
+                        granter = entry.user.id if entry.user else None
+                        break
+            except discord.HTTPException:
+                logger.warning("Could not read the audit log to verify who granted Sentinel Official")
+            outcome = await self.authz.on_role_gained(after, granter)
+            if outcome in {"rejected", "cap"}:
+                try:
+                    await after.remove_roles(role, reason="Sentinel Official can only be granted by a bot owner (or the team is full)")
+                except discord.HTTPException:
+                    logger.warning("Could not remove an unauthorized Sentinel Official role from %s", after.id)
+                await self.alerts.send(
+                    guild,
+                    "Sentinel Official grant refused",
+                    f"{after.mention} was given the Sentinel Official role"
+                    + (f" by <@{granter}>" if granter else "")
+                    + ". Only a bot owner can grant it"
+                    + (" and the team is limited in size" if outcome == "cap" else "")
+                    + ". The role was removed and no access was given.",
+                    "high",
+                    category="suspicious_activity",
+                )
+        elif had and not has:
+            await self.authz.on_role_lost(after)
 
     async def _intel_sweep_loop(self) -> None:
         await self.wait_until_ready()

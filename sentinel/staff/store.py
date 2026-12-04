@@ -75,6 +75,8 @@ class StaffStore:
         self.pool = pool
         self.pepper = pepper
         self.notifier = notifier
+        # Discord IDs of the bot owner(s). Shared with the Authorizer; nobody else may alter them.
+        self.protected_discord_ids: set[int] = set()
 
     # ------------------------------------------------------------------ audit
     async def _audit(
@@ -175,6 +177,56 @@ class StaffStore:
                               actor_label="bootstrap")
         return True
 
+    async def get_profile_by_discord(self, discord_id: int) -> dict | None:
+        user_id = await self.pool.fetchval("SELECT id FROM users WHERE discord_id=$1", discord_id)
+        return await self.get_profile(user_id) if user_id is not None else None
+
+    async def ensure_official(self, user_id: int, granted_by: int | None = None) -> bool:
+        """Give a verified Sentinel Official the Sentinel Official position. True when something changed."""
+        async with self.pool.acquire() as conn, conn.transaction():
+            row = await conn.fetchrow("SELECT position, source FROM staff_profiles WHERE user_id=$1 FOR UPDATE", user_id)
+            if row and (row["position"] in {"owner", "sentinel_official"}):
+                return False
+            ever_id = await conn.fetchval("SELECT count(*) FROM staff_ids WHERE user_id=$1", user_id)
+            if row:
+                await conn.execute(
+                    "UPDATE staff_profiles SET position='sentinel_official', source='discord_role', "
+                    "prior_position=$2, department='Sentinel Official', extra_permissions='{}', "
+                    "denied_permissions='{}', updated_at=now() WHERE user_id=$1",
+                    user_id, row["position"] if row["source"] == "manual" else None,
+                )
+            else:
+                await conn.execute(
+                    "INSERT INTO staff_profiles (user_id, position, department, source, needs_initial_id) "
+                    "VALUES ($1,'sentinel_official','Sentinel Official','discord_role',$2)",
+                    user_id, not ever_id,
+                )
+            await self._audit(conn, None, "staff.official_granted", "user", user_id,
+                              {"previous": row["position"] if row else None, "granted_by_discord_id": granted_by},
+                              actor_label="authorization sync")
+        return True
+
+    async def revoke_official(self, user_id: int, reason: str) -> bool:
+        """Drop a role-driven Sentinel Official profile (restoring a prior manual position). Never touches manual or owner profiles."""
+        async with self.pool.acquire() as conn, conn.transaction():
+            row = await conn.fetchrow(
+                "SELECT position, source, prior_position FROM staff_profiles WHERE user_id=$1 FOR UPDATE", user_id)
+            if not row or row["source"] != "discord_role" or row["position"] != "sentinel_official":
+                return False
+            await self._end_sessions(conn, user_id, "revoked", f"Sentinel Official revoked: {reason}"[:300])
+            if row["prior_position"]:
+                await conn.execute(
+                    "UPDATE staff_profiles SET position=prior_position, source='manual', prior_position=NULL, "
+                    "department='General', updated_at=now() WHERE user_id=$1", user_id)
+            else:
+                await conn.execute("UPDATE staff_ids SET status='revoked', changed_at=now(), status_reason='official revoked' "
+                                   "WHERE user_id=$1 AND status <> 'revoked'", user_id)
+                await conn.execute("DELETE FROM staff_profiles WHERE user_id=$1", user_id)
+            await self._audit(conn, None, "staff.official_revoked", "user", user_id,
+                              {"reason": reason, "restored": row["prior_position"]},
+                              actor_label="authorization sync")
+        return True
+
     async def reset_owner_id(self, user_id: int, key: str) -> bool:
         """Deployment-level recovery for a lost Owner ID: lets the Owner issue a fresh ID at /portal/unlock.
 
@@ -211,8 +263,8 @@ class StaffStore:
             "(SELECT count(*) FROM staff_sessions s WHERE s.user_id=p.user_id AND s.status='active' "
             " AND s.expires_at > now() AND s.last_seen_at > now() - interval '30 minutes') AS live_sessions "
             "FROM staff_profiles p JOIN users u ON u.id=p.user_id "
-            "ORDER BY CASE p.position WHEN 'owner' THEN 0 WHEN 'co_owner' THEN 1 "
-            "WHEN 'assistant_owner' THEN 2 WHEN 'admin' THEN 3 WHEN 'moderator' THEN 4 ELSE 5 END, "
+            "ORDER BY CASE p.position WHEN 'owner' THEN 0 WHEN 'sentinel_official' THEN 1 WHEN 'co_owner' THEN 2 "
+            "WHEN 'assistant_owner' THEN 3 WHEN 'admin' THEN 4 WHEN 'moderator' THEN 5 ELSE 6 END, "
             "lower(u.username)"
         )
         return [dict(r) for r in rows]
@@ -223,6 +275,10 @@ class StaffStore:
         )
         if row is None:
             raise StaffError("That account is not a staff member.")
+        if actor.user_id != user_id and self.protected_discord_ids:
+            discord_id = await conn.fetchval("SELECT discord_id FROM users WHERE id=$1", user_id)
+            if discord_id in self.protected_discord_ids:
+                raise EscalationError("The bot owner's access cannot be changed from the portal.")
         return dict(row)
 
     async def add_staff(self, actor: Actor, username: str, position: str, department: str, ip: str | None) -> int:

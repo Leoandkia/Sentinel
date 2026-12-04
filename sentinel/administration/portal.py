@@ -66,6 +66,7 @@ class Deps:
     parse_form: Callable[[Request], Awaitable[dict[str, str]]]
     require_same_origin: Callable[[Request], None]
     require_csrf: Callable[[Session, dict], None]
+    authz: Any = None
     secure_cookie: bool = True
 
 
@@ -115,11 +116,14 @@ def register_portal(app: FastAPI, deps: Deps) -> None:
         return session
 
     async def load_profile(session: Session, request: Request) -> dict:
-        profile = await staff.get_profile(session.user.id)
-        owner_id = getattr(deps.settings, "owner_user_id", None)
-        if profile is None and owner_id and session.user.discord_id == owner_id:
-            await staff.ensure_owner(session.user.id)
+        if deps.authz is not None:
+            profile = await deps.authz.sync_profile(staff, session.user)
+        else:
             profile = await staff.get_profile(session.user.id)
+            owner_id = getattr(deps.settings, "owner_user_id", None)
+            if profile is None and owner_id and session.user.discord_id == owner_id:
+                await staff.ensure_owner(session.user.id)
+                profile = await staff.get_profile(session.user.id)
         if profile is None:
             await staff.log_access("portal_probe", session.user.id, client_ip(request), request.headers.get("user-agent"), request.url.path)
             raise PortalDenied("This area does not exist.", 404)
@@ -269,7 +273,7 @@ def register_portal(app: FastAPI, deps: Deps) -> None:
         profile = await load_profile(session, request)
         deps.require_same_origin(request)
         deps.require_csrf(session, await deps.parse_form(request))
-        if not profile["needs_initial_id"] or profile["position"] != "owner":
+        if not profile["needs_initial_id"] or profile["position"] not in rbac.AUTOMATIC_POSITIONS:
             raise PortalDenied("No initial ID is pending for this account.")
         actor = staff.actor_from_profile(profile)
         raw = await staff.generate_id(actor, actor.user_id, True, "initial owner ID", client_ip(request), initial_owner=True)
@@ -521,7 +525,7 @@ def register_portal(app: FastAPI, deps: Deps) -> None:
         body = ui.header("Staff Management", "Staff directory", "Everyone with staff access, their position and Staff ID state.")
         body += f'<div class="card">{ui.table(["Staff", "Position", "Department", "Account", "Staff ID", "Sessions", "Last sign-in"], rows)}</div>'
         if a.can("permissions.grant"):
-            options = "".join(f'<option value="{k}">{esc(l)}</option>' for k, (r, l) in rbac.POSITIONS.items() if k != "owner" and r < a.rank)
+            options = "".join(f'<option value="{k}">{esc(l)}</option>' for k, (r, l) in rbac.POSITIONS.items() if k not in rbac.AUTOMATIC_POSITIONS and r < a.rank)
             body += (f'<div class="card" style="margin-top:14px"><h2>Add a staff member</h2><form class="form" method="post" action="/portal/staff-management/add">{ui.csrf(v)}'
                      '<label>Sentinel username<input name="username" required maxlength="64" placeholder="They must have registered"></label>'
                      f'<label>Position<select name="position">{options}</select></label><label>Department<input name="department" maxlength="60" placeholder="Moderation"></label>'
@@ -575,7 +579,7 @@ def register_portal(app: FastAPI, deps: Deps) -> None:
             body += f'<div class="grid g2" style="margin-top:14px"><div class="card"><h2>Recent activity</h2>{ui.table(["Action", "Result", "When"], [[esc(x["action"]), pill("allowed" if x["allowed"] else "blocked", "active" if x["allowed"] else "revoked"), esc(when(x["at"]))] for x in acts])}</div>'
             body += f'<div class="card"><h2>Access history</h2>{ui.table(["Event", "IP", "When"], [[esc(x["event"].replace("_", " ")), esc(x["ip"] or ""), esc(when(x["at"]))] for x in access])}</div></div>'
         if a.can("permissions.grant") and (user_id == a.user_id or rbac.rank(profile["position"]) < a.rank):
-            pos = "".join(f'<option value="{k}"{" selected" if k == profile["position"] else ""}>{esc(l)}</option>' for k, (r, l) in rbac.POSITIONS.items() if k == profile["position"] or (k != "owner" and r < a.rank))
+            pos = "".join(f'<option value="{k}"{" selected" if k == profile["position"] else ""}>{esc(l)}</option>' for k, (r, l) in rbac.POSITIONS.items() if k == profile["position"] or (k not in rbac.AUTOMATIC_POSITIONS and r < a.rank))
             extra = "".join(f'<label style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" name="extra" value="{p}"{" checked" if p in profile["extra_permissions"] else ""}{"" if a.can(p) else " disabled"}> {esc(rbac.PERMISSIONS[p][0])}</label>' for p in EDITABLE)
             deny = "".join(f'<label style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" name="denied" value="{p}"{" checked" if p in profile["denied_permissions"] else ""}> {esc(rbac.PERMISSIONS[p][0])}</label>' for p in EDITABLE)
             if rbac.is_ownership(profile["position"]):

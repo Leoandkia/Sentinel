@@ -172,6 +172,7 @@ def register_intel(
     bot: Any,
     settings: Any,
     staff: Any,
+    authz: Any,
     authenticate: Callable[[Request], Awaitable[Any]],
     parse_form: Callable[[Request], Awaitable[dict[str, str]]],
     require_same_origin: Callable[[Request], None],
@@ -182,14 +183,12 @@ def register_intel(
 
     async def access(session: Any) -> tuple[bool, bool]:
         """(can view, can manage). Admins and active staff view; admins and servers.manage staff act."""
-        if session.user.is_admin:
-            return True, True
         if staff is None:
-            return False, False
-        profile = await staff.get_profile(session.user.id)
-        if not profile or profile["status"] != "active":
-            return False, False
-        return True, staff.actor_from_profile(profile).can("servers.manage")
+            return bool(session.user.is_admin), bool(session.user.is_admin)
+        profile = await authz.sync_profile(staff, session.user)
+        if profile and profile["status"] == "active":
+            return True, staff.actor_from_profile(profile).can("servers.manage")
+        return bool(session.user.is_admin), bool(session.user.is_admin)
 
     async def viewer(session: Any = Depends(authenticate)) -> tuple[Any, bool]:
         can_view, can_manage = await access(session)
