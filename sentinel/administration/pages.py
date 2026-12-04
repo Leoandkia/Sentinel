@@ -338,7 +338,20 @@ box-shadow:0 8px 26px #e8b84a22;transition:.15s}.staff-banner .btn:hover{filter:
 .score strong{font-size:34px;letter-spacing:-.05em}.score .meter{flex:1;height:8px;margin:0}.score .l{color:var(--mut);font-size:12px}
 .pc.off{border-color:#4a2a2a}.pc.off h3:after{content:"OFF";margin-left:9px;padding:2px 8px;border-radius:99px;background:#3d1c1a;color:var(--red);font-size:9px;font-weight:800;letter-spacing:.1em}
 @media(max-width:520px){.top-staff{padding:6px 10px}.score{flex-wrap:wrap}}
+.chips{display:flex;gap:8px;align-items:center;margin-top:10px;flex-wrap:wrap}
+.chip{padding:7px 14px;border-radius:99px;border:1px solid var(--line);background:#14110d;color:var(--mut);font:inherit;font-size:12px;font-weight:700;cursor:pointer}
+.chip.on,.chip:hover{color:var(--a);border-color:#a07a3166}
+.chips select,#sevfilter{padding:7px 12px;border-radius:99px;border:1px solid var(--line);background:#14110d;color:var(--mut);font:inherit;font-size:12px}
+.tabs{display:flex;gap:6px;position:sticky;top:60px;z-index:9;padding:10px 0;background:var(--bg);border-bottom:1px solid var(--line)}
+.tabs a{padding:7px 14px;border-radius:99px;color:var(--mut);font-size:13px;font-weight:700}.tabs a:hover{color:var(--a);background:#1b160e}
+.bulk{display:flex;gap:8px}html{scroll-padding-top:120px}
 @media(prefers-reduced-motion:reduce){.card,.sidebar a,.server-card-bottom span:last-child{transition:none!important}}
+"""
+
+DETAIL_JS = """
+(function(){var f=document.getElementById('sevfilter');if(!f)return;
+f.addEventListener('change',function(){[].slice.call(document.querySelectorAll('tr[data-sev]')).forEach(function(r){
+r.style.display=(!f.value||r.dataset.sev===f.value)?'':'none'})})})();
 """
 
 SEARCH_JS = """
@@ -347,8 +360,16 @@ var cards=[].slice.call(document.querySelectorAll('[data-name]')),
 groups=[].slice.call(document.querySelectorAll('.group')),
 letters=[].slice.call(document.querySelectorAll('.rail a[data-l]')),
 none=document.getElementById('none'),count=document.getElementById('count');
+var filt='all',sort=document.getElementById('sort');
+[].slice.call(document.querySelectorAll('.chip')).forEach(function(b){b.addEventListener('click',function(){
+filt=b.dataset.f;[].slice.call(document.querySelectorAll('.chip')).forEach(function(x){x.classList.toggle('on',x===b)});run()})});
+function order(){var k=sort?sort.value:'name';[].slice.call(document.querySelectorAll('.grid')).forEach(function(g){
+var items=[].slice.call(g.children);items.sort(function(a,b){
+if(k==='members')return b.dataset.members-a.dataset.members;if(k==='risk')return a.dataset.pct-b.dataset.pct;
+return a.dataset.name<b.dataset.name?-1:1});items.forEach(function(i){g.appendChild(i)})})}
+if(sort)sort.addEventListener('change',function(){order()});
 function run(){var t=q.value.trim().toLowerCase(),shown=0;
-cards.forEach(function(c){var m=!t||c.dataset.name.indexOf(t)>-1;c.classList.toggle('hide',!m);if(m)shown++});
+cards.forEach(function(c){var m=(!t||c.dataset.name.indexOf(t)>-1)&&(filt!=='attn'||c.dataset.attn==='1');c.classList.toggle('hide',!m);if(m)shown++});
 groups.forEach(function(g){var any=g.querySelector('[data-name]:not(.hide)');g.classList.toggle('hide',!any);
 var n=g.querySelectorAll('[data-name]:not(.hide)').length,e=g.querySelector('em');if(e)e.textContent=n});
 letters.forEach(function(a){var g=document.getElementById('g-'+a.dataset.l);a.classList.toggle('off',!g||g.classList.contains('hide'))});
@@ -469,6 +490,8 @@ def _quick(page: Page) -> str:
 def _card(server: ServerCard) -> str:
     return (
         f'<a class="card" href="/dashboard?guild_id={server.guild_id}" data-name="{esc(server.name.lower())}" '
+        f'data-attn="{1 if server.total and server.protected < server.total else 0}" '
+        f'data-members="{server.members}" data-pct="{round(100 * server.protected / server.total) if server.total else 100}" '
         f'aria-label="Manage {esc(server.name)}">'
         f'<span class="server-card-top">{_icon(server.name, server.icon_url)}'
         '<span class="server-state"><i aria-hidden="true"></i>CONNECTED</span></span>'
@@ -488,8 +511,7 @@ def picker(page: Page, servers: list[ServerCard], no_access_hint: bool) -> str:
         f'<h1>{_greeting()}, {esc(page.username)}.<br>Everything is under control.</h1>'
         f'<p class="sub">One calm place to manage security across {len(servers)} connected '
         f'{"community" if len(servers) == 1 else "communities"}.</p></div>'
-        f'<div class="intro-side"><span class="session-chip"><i aria-hidden="true"></i>CONTROL PANEL</span>'
-        f'<span>Signed in as <b>{esc(page.username)}</b></span></div></section>'
+        '</section>'
     )
     stats = (
         '<section class="overview-grid" aria-label="System overview">'
@@ -499,6 +521,7 @@ def picker(page: Page, servers: list[ServerCard], no_access_hint: bool) -> str:
         f'<article class="overview-card"><div class="metric-top"><span class="metric-label">MEMBERS COVERED</span>'
         '<span class="metric-mark" aria-hidden="true">◎</span></div>'
         f'<strong class="metric-value">{total_members:,}</strong><span class="metric-note">Across connected communities</span></article>'
+        + (
         '<article class="overview-card"><div class="metric-top"><span class="metric-label">HOST CPU</span>'
         '<span class="metric-mark" aria-hidden="true">⌁</span></div>'
         f'<strong class="metric-value">{cpu}<small>%</small></strong><span class="metric-note">Current system usage</span>'
@@ -509,6 +532,8 @@ def picker(page: Page, servers: list[ServerCard], no_access_hint: bool) -> str:
         f'<strong class="metric-value">{memory}<small>%</small></strong><span class="metric-note">Current system usage</span>'
         f'<div class="meter" role="meter" aria-label="Host memory usage" aria-valuemin="0" aria-valuemax="100" '
         f'aria-valuenow="{memory}" style="--value:{memory}%"><span></span></div></article></section>'
+        if page.is_admin
+        else '</section>')
     )
     section_heading = (
         '<div class="section-heading"><div><span class="eyebrow">COMMUNITY MANAGEMENT</span>'
@@ -532,6 +557,10 @@ def picker(page: Page, servers: list[ServerCard], no_access_hint: bool) -> str:
         f'<div class="toolbar"><div class="search">{_SEARCH_ICON}'
         f'<input id="q" type="search" placeholder="Search {len(servers)} servers…" autocomplete="off" '
         f'aria-label="Search servers" autofocus><kbd>/</kbd></div>'
+        '<div class="chips" role="group" aria-label="Filter servers"><button type="button" class="chip on" data-f="all">All</button>'
+        '<button type="button" class="chip" data-f="attn">Needs attention</button>'
+        '<select id="sort" aria-label="Sort servers"><option value="name">Sort: Name</option>'
+        '<option value="members">Sort: Members</option><option value="risk">Sort: Least protected</option></select></div>'
     )
     if grouped:
         present = {group_letter(s.name) for s in servers}
@@ -622,7 +651,7 @@ def detail(page: Page, data: DetailData) -> str:
         for cat, label, options in data.categories
     )
     rows = "".join(
-        f"<tr><td>{esc(i['created_at'])}</td><td><span class='sev {esc(i['severity']).lower()}'>"
+        f"<tr data-sev='{esc(i['severity']).lower()}'><td>{esc(i['created_at'])}</td><td><span class='sev {esc(i['severity']).lower()}'>"
         f"{esc(i['severity'])}</span></td><td>{esc(i['title'])}</td><td>{esc(i['details'])}</td></tr>"
         for i in data.incidents
     ) or "<tr><td class='none' colspan='4'>No incidents recorded for this server.</td></tr>"
@@ -636,6 +665,15 @@ def detail(page: Page, data: DetailData) -> str:
         f'<div class="meter {tone}" role="meter" aria-label="Protections enabled" aria-valuemin="0" aria-valuemax="100" '
         f'aria-valuenow="{pct}" style="--value:{pct}%"><span></span></div><span class="l">{on} of {tot} systems on</span></div>'
     )
+    def bulk_form(enable: bool) -> str:
+        return (
+            f'<form method="post" action="/settings/protection/all" style="margin:0">{csrf}'
+            f'<input type="hidden" name="guild_id" value="{data.guild_id}">'
+            f'<input type="hidden" name="enabled" value="{"true" if enable else "false"}">'
+            f'<button class="chip" type="submit">{"Enable all" if enable else "Disable all"}</button></form>'
+        )
+
+    bulk = f'<div class="bulk">{bulk_form(True)}{bulk_form(False)}</div>'
     staff_crumb = '<a href="/portal">Staff Portal</a><span>/</span>' if page.extra.get("staff") else ""
     s = page.system
     return f"""<div class="crumb">{staff_crumb}<a href="/dashboard">All servers</a><span>/</span><span>{esc(data.name)}</span></div>{notice}
@@ -644,15 +682,18 @@ def detail(page: Page, data: DetailData) -> str:
 <div class="stat"><span>MEMBERS</span><strong>{data.members:,}</strong></div>
 <div class="stat"><span>CHANNELS</span><strong>{data.channels}</strong></div>
 <div class="stat"><span>ROLES</span><strong>{data.roles}</strong></div></div></div>
-<div class="sec"><div><span class="eyebrow">Protection controls</span><h2>Automatic systems</h2></div><span class="live">LIVE SETTINGS</span></div>
+<nav class="tabs" aria-label="Sections"><a href="#protections">Protections</a><a href="#destinations">Logs &amp; alerts</a><a href="#incidents">Incidents</a></nav>
+<div class="sec" id="protections"><div><span class="eyebrow">Protection controls</span><h2>Automatic systems</h2></div>{bulk}</div>
 {score}<div class="pgrid" style="margin-top:14px">{cards}</div>
-<div class="sec"><div><span class="eyebrow">Destinations</span><h2>Logs &amp; alerts</h2></div></div>
+<div class="sec" id="destinations"><div><span class="eyebrow">Destinations</span><h2>Logs &amp; alerts</h2></div></div>
 <section class="panel"><form method="post" action="/settings/channels">{csrf}
 <input type="hidden" name="guild_id" value="{data.guild_id}"><div class="rgrid">
 <label>Security alert channel<select name="alert_channel_id">{data.alert_options}</select></label>
 <label>Default log channel<select name="log_channel_id">{data.default_options}</select></label>{categories}</div>
 <button class="primary" type="submit">Save destinations</button></form></section>
-<div class="sec"><div><span class="eyebrow">Security activity</span><h2>Recent incidents</h2></div><span class="live">LIVE</span></div>
+<div class="sec" id="incidents"><div><span class="eyebrow">Security activity</span><h2>Recent incidents</h2></div>
+<select id="sevfilter" aria-label="Filter incidents by level"><option value="">All levels</option><option value="high">High</option>
+<option value="medium">Medium</option><option value="low">Low</option></select></div>
 <section class="panel"><div class="tw"><table><thead><tr><th>TIME (UTC)</th><th>LEVEL</th><th>INCIDENT</th><th>DETAILS</th></tr></thead>
 <tbody>{rows}</tbody></table></div></section>
 <div class="sys"><span>Host CPU<b>{esc(s["cpu_percent"])}%</b></span><span>Memory<b>{esc(s["memory_percent"])}%</b></span>
