@@ -133,9 +133,9 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
         response = await route.endpoint(ADMIN, None, None)
         page = response.body.decode()
 
-        self.assertIn("CONNECTED SERVERS", page)
-        self.assertIn("MEMBERS COVERED", page)
-        self.assertIn('aria-label="Host memory usage"', page)
+        self.assertIn("FULLY PROTECTED", page)
+        self.assertIn("NEED ATTENTION", page)
+        self.assertIn("Host: CPU", page)
         self.assertIn("Manage protections", page)
 
     async def test_public_website_links_to_protected_dashboard(self) -> None:

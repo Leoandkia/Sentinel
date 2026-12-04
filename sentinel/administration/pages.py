@@ -338,6 +338,18 @@ box-shadow:0 8px 26px #e8b84a22;transition:.15s}.staff-banner .btn:hover{filter:
 .score strong{font-size:34px;letter-spacing:-.05em}.score .meter{flex:1;height:8px;margin:0}.score .l{color:var(--mut);font-size:12px}
 .pc.off{border-color:#4a2a2a}.pc.off h3:after{content:"OFF";margin-left:9px;padding:2px 8px;border-radius:99px;background:#3d1c1a;color:var(--red);font-size:9px;font-weight:800;letter-spacing:.1em}
 @media(max-width:520px){.top-staff{padding:6px 10px}.score{flex-wrap:wrap}}
+.dash-top{display:flex;align-items:center;justify-content:space-between;gap:20px;margin:0 0 20px}
+.dash-top h1{margin:0;font-size:clamp(24px,3vw,32px);letter-spacing:-.03em}.dash-top .sub{margin:4px 0 0;color:var(--mut);font-size:14px}
+.staff-chip{display:inline-flex;align-items:center;gap:12px;padding:10px 16px;border-radius:12px;background:var(--grad);color:#140e03;font-weight:800;font-size:13px;white-space:nowrap}
+.staff-chip small{display:block;font-weight:600;opacity:.7;font-size:10px}
+.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:0 0 8px}
+.kpi{padding:14px 16px;border:1px solid var(--line);border-radius:14px;background:linear-gradient(145deg,#171410,#100e0b)}
+.kpi .kl{display:block;color:var(--mut);font-size:10px;font-weight:800;letter-spacing:.12em}
+.kpi strong{display:block;font-size:26px;letter-spacing:-.04em;margin:4px 0 0}.kpi .kn{color:var(--dim);font-size:11px}
+.kpi.good strong{color:#6fd39a}.kpi.warn strong{color:#f0a64a}
+.hostline{margin:0 0 6px;color:var(--dim);font-size:11px}
+@media(max-width:760px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.dash-top{flex-direction:column;align-items:flex-start}}
+.section-heading{margin-top:22px!important}
 .chips{display:flex;gap:8px;align-items:center;margin-top:10px;flex-wrap:wrap}
 .chip{padding:7px 14px;border-radius:99px;border:1px solid var(--line);background:#14110d;color:var(--mut);font:inherit;font-size:12px;font-weight:700;cursor:pointer}
 .chip.on,.chip:hover{color:var(--a);border-color:#a07a3166}
@@ -473,6 +485,15 @@ def _staff_banner(page: Page) -> str:
     )
 
 
+def _staff_chip(page: Page) -> str:
+    if not page.extra.get("staff"):
+        return ""
+    n = int(page.extra.get("open_incidents") or 0) + int(page.extra.get("unread") or 0)
+    badge = f'<span class="nav-badge">{n}</span>' if n else ""
+    role = f'<small>{esc(page.extra["position"])}</small>' if page.extra.get("position") else ""
+    return f'<a class="staff-chip" href="/portal"><span>Staff Portal{role}</span>{badge}<b aria-hidden="true">→</b></a>'
+
+
 def _quick(page: Page) -> str:
     items = [("/account", "◉", "Account", "Link Discord, manage sign-in")]
     if page.is_admin:
@@ -506,34 +527,35 @@ def picker(page: Page, servers: list[ServerCard], no_access_hint: bool) -> str:
     total_members = sum(s.members for s in servers)
     cpu = min(100, max(0, round(float(page.system["cpu_percent"]))))
     memory = min(100, max(0, round(float(page.system["memory_percent"]))))
+    full = sum(1 for s in servers if s.total and s.protected == s.total)
+    attn = sum(1 for s in servers if s.total and s.protected < s.total)
+    sub = (
+        "All protections are on across your servers."
+        if not attn
+        else f"{attn} server{'s' if attn != 1 else ''} {'have' if attn != 1 else 'has'} a protection turned off."
+    )
     head = (
-        f'{_staff_banner(page)}<section class="dashboard-intro"><div><span class="eyebrow">SENTINEL · COMMAND CENTER</span>'
-        f'<h1>{_greeting()}, {esc(page.username)}.<br>Everything is under control.</h1>'
-        f'<p class="sub">One calm place to manage security across {len(servers)} connected '
-        f'{"community" if len(servers) == 1 else "communities"}.</p></div>'
+        f'<section class="dash-top"><div><h1>{_greeting()}, {esc(page.username)}</h1>'
+        f'<p class="sub">{sub}</p></div>'
         '</section>'
     )
+
+    def kpi(label: str, value: str, note: str, tone: str = "") -> str:
+        return (
+            f'<article class="kpi {tone}"><span class="kl">{label}</span>'
+            f'<strong>{value}</strong><span class="kn">{note}</span></article>'
+        )
+
     stats = (
-        '<section class="overview-grid" aria-label="System overview">'
-        f'<article class="overview-card"><div class="metric-top"><span class="metric-label">CONNECTED SERVERS</span>'
-        '<span class="metric-mark" aria-hidden="true">◆</span></div>'
-        f'<strong class="metric-value">{len(servers)}</strong><span class="metric-note">Available to your account</span></article>'
-        f'<article class="overview-card"><div class="metric-top"><span class="metric-label">MEMBERS COVERED</span>'
-        '<span class="metric-mark" aria-hidden="true">◎</span></div>'
-        f'<strong class="metric-value">{total_members:,}</strong><span class="metric-note">Across connected communities</span></article>'
+        '<section class="kpis" aria-label="Overview">'
+        + kpi("SERVERS", str(len(servers)), "Connected to your account")
+        + kpi("MEMBERS", f"{total_members:,}", "Across all servers")
+        + kpi("FULLY PROTECTED", str(full), "Every protection on", "good")
+        + kpi("NEED ATTENTION", str(attn), "A protection is off", "warn" if attn else "")
+        + "</section>"
         + (
-        '<article class="overview-card"><div class="metric-top"><span class="metric-label">HOST CPU</span>'
-        '<span class="metric-mark" aria-hidden="true">⌁</span></div>'
-        f'<strong class="metric-value">{cpu}<small>%</small></strong><span class="metric-note">Current system usage</span>'
-        f'<div class="meter" role="meter" aria-label="Host CPU usage" aria-valuemin="0" aria-valuemax="100" '
-        f'aria-valuenow="{cpu}" style="--value:{cpu}%"><span></span></div></article>'
-        '<article class="overview-card"><div class="metric-top"><span class="metric-label">HOST MEMORY</span>'
-        '<span class="metric-mark" aria-hidden="true">▤</span></div>'
-        f'<strong class="metric-value">{memory}<small>%</small></strong><span class="metric-note">Current system usage</span>'
-        f'<div class="meter" role="meter" aria-label="Host memory usage" aria-valuemin="0" aria-valuemax="100" '
-        f'aria-valuenow="{memory}" style="--value:{memory}%"><span></span></div></article></section>'
-        if page.is_admin
-        else '</section>')
+            f'<p class="hostline">Host: CPU {cpu}% · Memory {memory}%</p>' if page.is_admin else ""
+        )
     )
     section_heading = (
         '<div class="section-heading"><div><span class="eyebrow">COMMUNITY MANAGEMENT</span>'
@@ -547,7 +569,7 @@ def picker(page: Page, servers: list[ServerCard], no_access_hint: bool) -> str:
             else "Sentinel is not connected to any servers yet."
         )
         return (
-            head + stats + _quick(page) + section_heading
+            head + stats + section_heading
             + f'<div class="empty"><div class="empty-mark" aria-hidden="true">◇</div>'
             f'<h2>Nothing to manage yet</h2><p>{esc(hint)}</p></div>'
         )
@@ -586,7 +608,7 @@ def picker(page: Page, servers: list[ServerCard], no_access_hint: bool) -> str:
     else:
         sections = f'<div class="grid">{"".join(_card(s) for s in servers)}</div>'
     none = '<div class="empty hide" id="none"><h2>No matching servers</h2><p>Try a different name.</p></div>'
-    return head + stats + _quick(page) + section_heading + toolbar + sections + none
+    return head + stats + section_heading + toolbar + sections + none
 
 
 def account(
