@@ -71,6 +71,11 @@ class Settings:
     backup_interval_hours: int
     backup_retention_days: int
     system_poll_seconds: int
+    intel_enabled: bool = True
+    intel_default_expiration_days: int = 365
+    intel_report_rate_limit: int = 5
+    intel_rate_window_seconds: int = 3600
+    intel_retention_days: int = 730
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -153,4 +158,9 @@ class Settings:
             backup_interval_hours=_integer("BACKUP_INTERVAL_HOURS", 24),
             backup_retention_days=_integer("BACKUP_RETENTION_DAYS", 30),
             system_poll_seconds=_integer("SYSTEM_POLL_SECONDS", 60),
+            intel_enabled=_boolean("INTEL_ENABLED", True),
+            intel_default_expiration_days=_integer("INTEL_DEFAULT_EXPIRATION_DAYS", 365),
+            intel_report_rate_limit=_integer("INTEL_REPORT_RATE_LIMIT", 5),
+            intel_rate_window_seconds=_integer("INTEL_RATE_WINDOW_SECONDS", 3600),
+            intel_retention_days=_integer("INTEL_RETENTION_DAYS", 730),
         )

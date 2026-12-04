@@ -27,6 +27,9 @@ from sentinel.logging.incidents import format_incident_report, record_incident
 from sentinel.monitoring.alerts import AlertManager
 from sentinel.monitoring.system import system_snapshot
 from sentinel.integrations.moderation_commands import register_moderation_group
+from sentinel.intelligence.commands import register_intel_group
+from sentinel.intelligence.service import IntelService
+from sentinel.intelligence.store import IntelStore
 from sentinel.integrations.security_commands import register_security_group
 from sentinel.integrations.setup_commands import register_setup_command
 from sentinel.integrations.verification import (
@@ -117,6 +120,15 @@ class SentinelBot(discord.Client):
         self._protection_cache: dict[tuple[int, str], bool] = {}
         self.audit_monitor = AuditMonitor(
             database, settings, self.anti_nuke, self.alerts, self.protection_enabled
+        )
+        self.intel_service = IntelService(
+            IntelStore(database.path),
+            enabled=settings.intel_enabled,
+            default_expiration_days=settings.intel_default_expiration_days,
+            report_rate_limit=settings.intel_report_rate_limit,
+            rate_window_seconds=settings.intel_rate_window_seconds,
+            retention_days=settings.intel_retention_days,
+            fetch_user=self.fetch_user,
         )
         self._background_tasks: list[asyncio.Task[None]] = []
         self.background_task_statuses: dict[str, str] = {}
@@ -1163,9 +1175,11 @@ class SentinelBot(discord.Client):
         register_security_group(self)
         register_setup_command(self)
         register_verification_commands(self)
+        register_intel_group(self)
 
     async def setup_hook(self) -> None:
         await self.database.initialize()
+        await self.intel_service.initialize()
         self.add_view(VerificationView(self))
         await self.tree.sync()
         self._background_tasks.extend(
@@ -1179,6 +1193,9 @@ class SentinelBot(discord.Client):
                 ),
                 self._start_supervised_task(
                     "sentinel-system-monitor", self._system_monitor_loop
+                ),
+                self._start_supervised_task(
+                    "sentinel-intel-sweep", self._intel_sweep_loop
                 ),
             ]
         )
@@ -1757,6 +1774,11 @@ class SentinelBot(discord.Client):
                 category="raid_monitor",
             )
 
+        try:
+            await self._intel_join_alert(member)
+        except Exception:
+            logger.exception("Global Intelligence join alert failed")
+
         reasons = self.threat_detector.inspect_member(member)
         if reasons:
             action_applied, action_failed, action_details = (
@@ -1932,6 +1954,35 @@ class SentinelBot(discord.Client):
             except (OSError, sqlite3.Error):
                 logger.exception("Scheduled database backup failed")
             await asyncio.sleep(self.settings.backup_interval_hours * 3600)
+
+    async def _intel_sweep_loop(self) -> None:
+        await self.wait_until_ready()
+        last_purge = 0.0
+        while not self.is_closed():
+            await self.intel_service.sweep_expired()
+            if time.monotonic() - last_purge >= 86400:
+                await self.intel_service.purge_retention()
+                last_purge = time.monotonic()
+            await asyncio.sleep(3600)
+
+    async def _intel_join_alert(self, member: discord.Member) -> None:
+        if member.bot:
+            return
+        reports = await self.intel_service.join_alert_reports(member.guild.id, member.id)
+        if not reports:
+            return
+        categories = ", ".join(sorted({r["category"].replace("_", " ") for r in reports}))
+        details = (
+            f"{member.mention} (`{member.id}`) has {len(reports)} verified Global Intelligence "
+            f"report(s): {categories}. Sentinel has not restricted them; review with /intel lookup."
+        )
+        await self.alerts.send(
+            member.guild,
+            "Member with verified intelligence reports joined",
+            details,
+            "high",
+            category="suspicious_activity",
+        )
 
     async def _system_monitor_loop(self) -> None:
         await self.wait_until_ready()
