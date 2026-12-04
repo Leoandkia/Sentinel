@@ -41,7 +41,7 @@ class AccountStoreTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(
             await run_migrations(self.pool),
-            ["0001_accounts", "0002_discord_login", "0003_discord_username", "0004_staff_platform"],
+            ["0001_accounts", "0002_discord_login", "0003_discord_username", "0004_staff_platform", "0005_sentinel_official"],
         )
         self.store = AccountStore(self.pool)
 

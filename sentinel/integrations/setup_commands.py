@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 import discord
 
+from sentinel.security.authz import manages_guild
 from sentinel.ui_components import EmbedLayoutView, embed_layout
 
 if TYPE_CHECKING:
@@ -309,7 +310,7 @@ def register_setup_command(bot: SentinelBot) -> None:
                 "Run this setup command inside a server.", ephemeral=True
             )
             return
-        if not member.guild_permissions.manage_guild:
+        if not await manages_guild(member):
             await interaction.response.send_message(
                 "Manage Server permission is required.", ephemeral=True
             )

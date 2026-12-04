@@ -43,6 +43,11 @@ class DashboardLoginLimiter:
 
 
 async def is_staff(member: discord.Member, settings: Settings, database: Database) -> bool:
+    from sentinel.security.authz import Level, get_authorizer
+
+    authorizer = get_authorizer()
+    if authorizer is not None:
+        return await authorizer.level_of(member.id, member) >= Level.STAFF
     if settings.owner_user_id == member.id:
         return True
     if await database.is_staff(member.guild.id, member.id):

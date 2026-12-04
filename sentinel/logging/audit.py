@@ -294,7 +294,12 @@ class AuditMonitor:
             and actor_id is not None
             and actor_id != bot_id
         ):
-            trusted = actor_id == self.settings.owner_user_id
+            from sentinel.security.authz import Level, get_authorizer
+
+            authorizer = get_authorizer()
+            trusted = actor_id == self.settings.owner_user_id or (
+                authorizer is not None and await authorizer.level_of(actor_id) >= Level.OFFICIAL
+            )
             trusted = trusted or await self.database.is_staff(guild.id, actor_id)
             actor_member = guild.get_member(actor_id)
             if actor_member:

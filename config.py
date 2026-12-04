@@ -76,6 +76,10 @@ class Settings:
     intel_report_rate_limit: int = 5
     intel_rate_window_seconds: int = 3600
     intel_retention_days: int = 730
+    official_guild_id: int | None = None
+    official_role_id: int | None = None
+    official_role_name: str = "Sentinel Official"
+    official_max: int = 5
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -163,4 +167,8 @@ class Settings:
             intel_report_rate_limit=_integer("INTEL_REPORT_RATE_LIMIT", 5),
             intel_rate_window_seconds=_integer("INTEL_RATE_WINDOW_SECONDS", 3600),
             intel_retention_days=_integer("INTEL_RETENTION_DAYS", 730),
+            official_guild_id=_optional_id("SENTINEL_OFFICIAL_GUILD_ID"),
+            official_role_id=_optional_id("SENTINEL_OFFICIAL_ROLE_ID"),
+            official_role_name=os.getenv("SENTINEL_OFFICIAL_ROLE_NAME", "").strip() or "Sentinel Official",
+            official_max=_integer("SENTINEL_OFFICIAL_MAX", 5),
         )

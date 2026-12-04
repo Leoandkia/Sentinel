@@ -5,13 +5,14 @@ from dataclasses import dataclass
 
 POSITIONS: dict[str, tuple[int, str]] = {
     "owner": (100, "Owner"),
+    "sentinel_official": (95, "Sentinel Official"),
     "co_owner": (90, "Co-Owner"),
     "assistant_owner": (80, "Assistant Owner"),
     "admin": (60, "Administrator"),
     "moderator": (40, "Moderator"),
     "helper": (20, "Helper"),
 }
-OWNERSHIP_POSITIONS = frozenset({"owner", "co_owner", "assistant_owner"})
+OWNERSHIP_POSITIONS = frozenset({"owner", "sentinel_official", "co_owner", "assistant_owner"})
 
 # permission -> (label, high risk?)
 PERMISSIONS: dict[str, tuple[str, bool]] = {
@@ -53,7 +54,11 @@ DEFAULT_PERMISSIONS: dict[str, frozenset[str]] = {
     "assistant_owner": frozenset(PERMISSIONS),
     "co_owner": frozenset(PERMISSIONS),
     "owner": frozenset(PERMISSIONS),
+    # Everything except changing other people's positions and permissions: that stays with the Owner.
+    "sentinel_official": frozenset(PERMISSIONS) - {"permissions.grant"},
 }
+# Positions that follow a Discord role or the deployment config, never the portal's assign dropdown.
+AUTOMATIC_POSITIONS = frozenset({"owner", "sentinel_official"})
 
 # What a permit may authorise. Each action needs the issuer to hold `requires` themselves.
 PERMIT_ACTIONS: dict[str, tuple[str, str]] = {
@@ -143,7 +148,7 @@ def check_can_manage(actor_position: str, actor_id: int, target_position: str, t
 
 
 def check_can_assign_position(actor_position: str, new_position: str) -> None:
-    if new_position not in POSITIONS or new_position == "owner":
+    if new_position not in POSITIONS or new_position in AUTOMATIC_POSITIONS:
         raise EscalationError("That position cannot be assigned.")
     if rank(new_position) >= rank(actor_position):
         raise EscalationError("You cannot assign a position equal to or above your own.")

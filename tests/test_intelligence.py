@@ -196,6 +196,25 @@ class PrivacyTests(IntelBase):
         self.assertEqual(len(await self.service.join_alert_reports(2, TARGET)), 1)
 
 
+class MutualServerTests(IntelBase):
+    async def test_staff_lookup_lists_servers_member_is_in(self) -> None:
+        class Guild:
+            def __init__(self, gid, name, members):
+                self.id, self.name, self.member_count, self._m = gid, name, 5, members
+
+            def get_member(self, uid):
+                return SimpleNamespace(joined_at=None) if uid in self._m else None
+
+            async def fetch_member(self, uid):
+                raise LookupError
+
+        guilds = [Guild(2, "Zeta", {TARGET}), Guild(1, "Alpha", {TARGET}), Guild(3, "Other", set())]
+        self.service.guilds = lambda: guilds
+        staff_view = (await self.service.lookup(TARGET, STAFF, 1, True)).data
+        self.assertEqual([s["name"] for s in staff_view.servers], ["Alpha", "Zeta"])
+        self.assertIsNone((await self.service.lookup(TARGET, STAFF, 1, False)).data.servers)
+
+
 class DegradationTests(unittest.IsolatedAsyncioTestCase):
     async def test_unavailable_database_never_raises(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
