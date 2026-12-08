@@ -98,14 +98,59 @@ def _channel_options(
     return "".join(options)
 
 
-_AUTH_STYLE = """:root{color-scheme:dark}*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;
-place-items:center;background:#080706;color:#f4efe6;font:15px system-ui,sans-serif}
-form{width:min(380px,92vw);background:#100e0b;border:1px solid #3a3020;border-radius:14px;padding:28px}
-h1{font-size:22px;margin:0 0 20px}label{display:flex;flex-direction:column;gap:7px;color:#a39a88;
-font-size:12px;margin-bottom:15px}input{background:#080706;color:#f4efe6;border:1px solid #3a3020;
-border-radius:8px;padding:11px;font:inherit}button{width:100%;background:#e8b84a;border:0;border-radius:8px;
-padding:11px;color:#140e03;font-weight:750;cursor:pointer}.error{color:#ff8792;margin:0 0 15px;font-size:13px}
-.discord{display:block;text-align:center;background:#5865f2;color:#fff;border-radius:8px;padding:11px;font-weight:750;text-decoration:none;margin-bottom:6px}.alt{margin:18px 0 0;text-align:center;font-size:13px;color:#a39a88}.alt a{color:#e8b84a}"""
+_AUTH_STYLE = """:root{color-scheme:dark;--bg:#08090b;--panel:#101216;--panel2:#15181d;--line:rgba(255,255,255,.09);--muted:#9298a3;--text:#f4f1e9;--gold:#d7bb7f;--gold2:#f0d99f}
+*{box-sizing:border-box}
+html{min-height:100%;background:var(--bg)}
+body{position:relative;isolation:isolate;margin:0;min-height:100vh;display:grid;place-items:center;padding:38px 22px;
+background:radial-gradient(ellipse at 16% 15%,rgba(175,132,58,.13),transparent 34%),radial-gradient(ellipse at 88% 82%,rgba(175,132,58,.09),transparent 32%),#08090b;
+color:var(--text);font:15px/1.5 Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+body:before{position:fixed;inset:0;z-index:-1;content:"";pointer-events:none;opacity:.22;background-image:linear-gradient(rgba(215,187,127,.045) 1px,transparent 1px),linear-gradient(90deg,rgba(215,187,127,.045) 1px,transparent 1px);background-size:58px 58px;mask-image:linear-gradient(to bottom,black,transparent 85%)}
+.auth-shell{width:min(100%,980px);min-height:610px;display:grid;grid-template-columns:1.02fr .98fr;overflow:hidden;border:1px solid rgba(215,187,127,.19);border-radius:24px;background:rgba(13,15,18,.91);box-shadow:0 32px 100px rgba(0,0,0,.55),0 0 80px rgba(177,132,57,.07);backdrop-filter:blur(22px)}
+.auth-story{position:relative;display:flex;flex-direction:column;justify-content:space-between;min-height:610px;padding:42px 44px;overflow:hidden;border-right:1px solid var(--line);background:radial-gradient(ellipse at 48% 48%,rgba(185,143,69,.16),transparent 52%),linear-gradient(145deg,rgba(24,24,22,.98),rgba(12,14,17,.98))}
+.auth-story:after{position:absolute;inset:0;content:"";pointer-events:none;background:linear-gradient(135deg,transparent 45%,rgba(215,187,127,.035))}
+.brand{position:relative;z-index:1;display:flex;align-items:center;gap:12px;color:var(--text);font-size:17px;font-weight:750;letter-spacing:.02em}
+.brand img{width:43px;height:43px;object-fit:cover;border:1px solid rgba(215,187,127,.35);border-radius:13px;box-shadow:0 0 28px rgba(215,187,127,.14)}
+.story-copy{position:relative;z-index:1;max-width:390px;margin:50px 0}
+.eyebrow{display:inline-flex;align-items:center;gap:9px;margin-bottom:19px;color:var(--gold);font-size:10px;font-weight:800;letter-spacing:.2em;text-transform:uppercase}
+.eyebrow:before{width:22px;height:1px;background:var(--gold);content:""}
+.story-copy h2{margin:0 0 18px;font-size:clamp(35px,4.5vw,52px);line-height:1.04;letter-spacing:-.065em;font-weight:760}
+.story-copy h2 span{color:var(--gold)}
+.story-copy p{max-width:39ch;margin:0;color:#a6a9ad;font-size:14px;line-height:1.85}
+.story-points{display:grid;gap:13px;margin-top:30px}
+.story-point{display:flex;align-items:center;gap:11px;color:#d0cec7;font-size:12px}
+.point-mark{display:grid;width:25px;height:25px;place-items:center;border:1px solid rgba(215,187,127,.23);border-radius:8px;background:rgba(215,187,127,.07);color:var(--gold);font-size:12px}
+.story-foot{position:relative;z-index:1;color:#737983;font-size:10px;letter-spacing:.08em;text-transform:uppercase}
+.auth-side{display:flex;align-items:center;justify-content:center;padding:54px 48px;background:linear-gradient(160deg,rgba(18,20,24,.72),rgba(12,14,17,.96))}
+form{width:100%;max-width:365px;margin:0;padding:0;border:0;background:none}
+.form-kicker{margin:0 0 9px;color:var(--gold);font-size:10px;font-weight:800;letter-spacing:.18em;text-transform:uppercase}
+h1{margin:0 0 9px;color:var(--text);font-size:30px;font-weight:750;letter-spacing:-.055em;line-height:1.15}
+.form-intro{margin:0 0 29px;color:var(--muted);font-size:13px;line-height:1.7}
+.error{margin:0 0 18px;padding:11px 13px;border:1px solid rgba(255,112,124,.25);border-radius:10px;background:rgba(255,92,106,.08);color:#ff9ba4;font-size:12px}
+label{display:flex;flex-direction:column;gap:8px;margin:0 0 18px;color:#d0d1d2;font-size:12px;font-weight:650;letter-spacing:.01em}
+input{width:100%;min-width:0;padding:13px 14px;border:1px solid rgba(255,255,255,.11);border-radius:10px;outline:none;background:#0b0d10;color:var(--text);font:inherit;font-size:14px;transition:border-color .18s,box-shadow .18s,background .18s}
+input::placeholder{color:#5e646e}
+input:focus{border-color:rgba(215,187,127,.72);background:#0e1013;box-shadow:0 0 0 3px rgba(215,187,127,.1)}
+.password-wrap{position:relative;display:block}
+.password-wrap input{padding-right:52px}
+.password-toggle{position:absolute;top:50%;right:8px;transform:translateY(-50%);width:36px;height:34px;display:grid;place-items:center;border:1px solid transparent;border-radius:7px;background:transparent;color:#858b95;cursor:pointer}
+.password-toggle:hover{border-color:var(--line);background:rgba(255,255,255,.04);color:var(--gold)}
+button[type=submit]{width:100%;min-height:48px;margin-top:5px;border:1px solid rgba(255,230,178,.45);border-radius:10px;background:linear-gradient(120deg,#f0d99f,#c6a45e);box-shadow:0 10px 28px rgba(180,135,57,.17);color:#171108;font-family:inherit;font-size:13px;font-weight:750;letter-spacing:.02em;cursor:pointer;transition:transform .18s,filter .18s,box-shadow .18s}
+button[type=submit]:hover{transform:translateY(-2px);filter:brightness(1.06);box-shadow:0 14px 34px rgba(180,135,57,.24)}
+button:focus-visible,a:focus-visible{outline:2px solid var(--gold2);outline-offset:3px}
+.alt{margin:23px 0 0;text-align:center;color:#9298a3;font-size:12px}
+.alt a,.legal-links a{color:var(--gold2);font-weight:650;text-decoration:none;text-underline-offset:4px}
+.alt a:hover,.legal-links a:hover{text-decoration:underline}
+.discord{display:flex;min-height:47px;align-items:center;justify-content:center;gap:10px;margin:0 0 18px;padding:11px 14px;border:1px solid rgba(120,132,255,.35);border-radius:10px;background:linear-gradient(110deg,rgba(88,101,242,.19),rgba(88,101,242,.08));color:#e5e7ff;font-size:13px;font-weight:700;text-decoration:none;transition:background .18s,border-color .18s}
+.discord:hover{border-color:rgba(140,150,255,.7);background:rgba(88,101,242,.22)}
+.discord:before{content:"";width:17px;height:17px;border-radius:5px;background:#5865f2;box-shadow:inset 0 0 0 4px #5865f2}
+.alt:has(+.legal-links){margin-top:16px}
+.legal-links{display:flex;justify-content:center;gap:17px;margin-top:27px;color:#6f7580;font-size:10px}
+.secure-note{display:flex;align-items:center;justify-content:center;gap:7px;margin-top:26px;color:#747b85;font-size:10px}
+.secure-note span{color:#8fc6a1}
+@media(max-width:760px){body{padding:18px 13px}.auth-shell{max-width:470px;min-height:0;grid-template-columns:1fr;border-radius:19px}.auth-story{min-height:0;padding:24px 25px 20px;border-right:0;border-bottom:1px solid var(--line)}.story-copy{margin:30px 0 20px}.story-copy h2{max-width:12ch;font-size:35px}.story-copy p{font-size:12px}.story-points{grid-template-columns:1fr 1fr;gap:10px;margin-top:19px}.story-point{font-size:10px}.story-foot{display:none}.auth-side{padding:35px 25px 38px}}
+@media(max-width:390px){.story-points{grid-template-columns:1fr}.auth-side{padding:30px 20px}.story-copy h2{font-size:31px}}
+@media(prefers-reduced-motion:reduce){*,*:before,*:after{scroll-behavior:auto!important;transition-duration:.01ms!important;animation-duration:.01ms!important}}
+"""
 
 
 def _auth_page(
@@ -116,9 +161,48 @@ def _auth_page(
         f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport"
 content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark">
-<title>{title} · Sentinel</title><link rel="icon" href="/static/favicon.png"><style>{_AUTH_STYLE}</style></head><body>
-<form method="post" action="{action}"><img src="/static/logo.png" alt="Sentinel" width="64" height="64" style="display:block;margin:0 auto 14px;border-radius:16px;box-shadow:0 0 0 1px #e8b84a55,0 8px 30px #e8b84a33"><h1 style="text-align:center">{title}</h1>{notice}{_DISCORD_BUTTON if discord else ''}{fields}
-<button type="submit">{button}</button><p class="alt">{alt}</p></form></body></html>""",
+<meta name="theme-color" content="#08090b"><title>{title} · Sentinel</title>
+<link rel="icon" href="/static/favicon.png"><style>{_AUTH_STYLE}</style></head><body>
+<main class="auth-shell">
+<section class="auth-story" aria-label="Sentinel security">
+<a class="brand" href="/" aria-label="Sentinel home"><img src="/static/logo.png" alt="">SENTINEL</a>
+<div class="story-copy">
+<div class="eyebrow">Community security platform</div>
+<h2>Stay ahead.<br><span>Stay protected.</span></h2>
+<p>Security insights and practical controls for the communities you protect. Your dashboard, your oversight, your call.</p>
+<div class="story-points">
+<div class="story-point"><span class="point-mark">✓</span>Real-time security signals</div>
+<div class="story-point"><span class="point-mark">✓</span>Centralized oversight</div>
+<div class="story-point"><span class="point-mark">✓</span>Staff-focused controls</div>
+<div class="story-point"><span class="point-mark">✓</span>Protected account access</div>
+</div>
+</div>
+<div class="story-foot">SENTINEL SECURITY SYSTEMS · EST. 2026</div>
+</section>
+<section class="auth-side">
+<div class="auth-content">
+<form method="post" action="{action}">
+<p class="form-kicker">Secure access</p><h1>{title}</h1>
+<p class="form-intro">Enter your account details to continue to your Sentinel workspace.</p>
+{notice}{_DISCORD_BUTTON if discord else ''}{fields}
+<button type="submit">{button}</button><p class="alt">{alt}</p>
+<div class="secure-note"><span>●</span> Secure, encrypted account session</div>
+<div class="legal-links"><a href="https://leoandkia.github.io/Sentinel/privacy.html">Privacy</a><a href="https://leoandkia.github.io/Sentinel/terms.html">Terms</a><a href="https://discord.gg/wT2kntxzqs" target="_blank" rel="noopener noreferrer">Support</a></div>
+</form>
+</div>
+</section>
+</main>
+<script>
+document.querySelectorAll('input[type="password"]').forEach(function(input){
+  var wrap=document.createElement('span');wrap.className='password-wrap';
+  input.parentNode.insertBefore(wrap,input);wrap.appendChild(input);
+  var toggle=document.createElement('button');toggle.type='button';toggle.className='password-toggle';
+  toggle.setAttribute('aria-label','Show password');toggle.setAttribute('aria-pressed','false');
+  toggle.innerHTML='<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>';
+  toggle.addEventListener('click',function(){var visible=input.type==='password';input.type=visible?'text':'password';toggle.setAttribute('aria-label',visible?'Hide password':'Show password');toggle.setAttribute('aria-pressed',String(visible));});
+  wrap.appendChild(toggle);
+});
+</script></body></html>""",
         headers={"Cache-Control": "no-store"},
     )
 
