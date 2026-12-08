@@ -134,7 +134,7 @@ input:focus{border-color:rgba(215,187,127,.72);background:#0e1013;box-shadow:0 0
 .password-wrap input{padding-right:52px}
 .password-toggle{position:absolute;top:50%;right:8px;transform:translateY(-50%);width:36px;height:34px;display:grid;place-items:center;border:1px solid transparent;border-radius:7px;background:transparent;color:#858b95;cursor:pointer}
 .password-toggle:hover{border-color:var(--line);background:rgba(255,255,255,.04);color:var(--gold)}
-button[type=submit]{width:100%;min-height:48px;margin-top:5px;border:1px solid rgba(255,230,178,.45);border-radius:10px;background:linear-gradient(120deg,#f0d99f,#c6a45e);box-shadow:0 10px 28px rgba(180,135,57,.17);color:#171108;font:750 13px inherit;letter-spacing:.02em;cursor:pointer;transition:transform .18s,filter .18s,box-shadow .18s}
+button[type=submit]{width:100%;min-height:48px;margin-top:5px;border:1px solid rgba(255,230,178,.45);border-radius:10px;background:linear-gradient(120deg,#f0d99f,#c6a45e);box-shadow:0 10px 28px rgba(180,135,57,.17);color:#171108;font-family:inherit;font-size:13px;font-weight:750;letter-spacing:.02em;cursor:pointer;transition:transform .18s,filter .18s,box-shadow .18s}
 button[type=submit]:hover{transform:translateY(-2px);filter:brightness(1.06);box-shadow:0 14px 34px rgba(180,135,57,.24)}
 button:focus-visible,a:focus-visible{outline:2px solid var(--gold2);outline-offset:3px}
 .alt{margin:23px 0 0;text-align:center;color:#9298a3;font-size:12px}
@@ -187,7 +187,7 @@ content="width=device-width, initial-scale=1"><meta name="color-scheme" content=
 {notice}{_DISCORD_BUTTON if discord else ''}{fields}
 <button type="submit">{button}</button><p class="alt">{alt}</p>
 <div class="secure-note"><span>●</span> Secure, encrypted account session</div>
-<div class="legal-links"><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="https://discord.gg/wT2kntxzqs" target="_blank" rel="noopener noreferrer">Support</a></div>
+<div class="legal-links"><a href="https://leoandkia.github.io/Sentinel/privacy.html">Privacy</a><a href="https://leoandkia.github.io/Sentinel/terms.html">Terms</a><a href="https://discord.gg/wT2kntxzqs" target="_blank" rel="noopener noreferrer">Support</a></div>
 </form>
 </div>
 </section>
