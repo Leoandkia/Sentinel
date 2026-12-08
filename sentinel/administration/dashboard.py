@@ -153,6 +153,9 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--gold2);outline-offs
 """
 
 
+_PASSWORD_TOGGLE_SCRIPT = "<script>\ndocument.querySelectorAll('input[type=\"password\"]').forEach(function(input){\n  var wrap=document.createElement('span');wrap.className='password-wrap';\n  input.parentNode.insertBefore(wrap,input);wrap.appendChild(input);\n  var toggle=document.createElement('button');toggle.type='button';toggle.className='password-toggle';\n  toggle.setAttribute('aria-label','Show password');toggle.setAttribute('aria-pressed','false');\n  toggle.innerHTML='<svg width=\"17\" height=\"17\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z\"/><circle cx=\"12\" cy=\"12\" r=\"3\"/></svg>';\n  toggle.addEventListener('click',function(){var visible=input.type==='password';input.type=visible?'text':'password';toggle.setAttribute('aria-label',visible?'Hide password':'Show password');toggle.setAttribute('aria-pressed',String(visible));});\n  wrap.appendChild(toggle);\n});\n</script>"
+
+
 def _auth_page(
     title: str, action: str, fields: str, button: str, alt: str, error: str = "", discord: bool = False
 ) -> HTMLResponse:
@@ -192,17 +195,7 @@ content="width=device-width, initial-scale=1"><meta name="color-scheme" content=
 </div>
 </section>
 </main>
-<script>
-document.querySelectorAll('input[type="password"]').forEach(function(input){
-  var wrap=document.createElement('span');wrap.className='password-wrap';
-  input.parentNode.insertBefore(wrap,input);wrap.appendChild(input);
-  var toggle=document.createElement('button');toggle.type='button';toggle.className='password-toggle';
-  toggle.setAttribute('aria-label','Show password');toggle.setAttribute('aria-pressed','false');
-  toggle.innerHTML='<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>';
-  toggle.addEventListener('click',function(){var visible=input.type==='password';input.type=visible?'text':'password';toggle.setAttribute('aria-label',visible?'Hide password':'Show password');toggle.setAttribute('aria-pressed',String(visible));});
-  wrap.appendChild(toggle);
-});
-</script></body></html>""",
+{_PASSWORD_TOGGLE_SCRIPT}</body></html>""",
         headers={"Cache-Control": "no-store"},
     )
 

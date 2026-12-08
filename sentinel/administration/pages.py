@@ -68,8 +68,8 @@ def group_letter(name: str) -> str:
 
 
 CSS = """
-:root{color-scheme:dark;--bg:#080706;--s1:#100e0b;--s2:#171410;--s3:#1f1a13;--line:#2a2418;--line2:#3a3020;
---text:#f4efe6;--mut:#a39a88;--dim:#6e6654;--a:#e8b84a;--b:#b8862f;--c:#8a6d3b;--red:#ff6b7a;--amber:#f5c26b;
+:root{color-scheme:dark;--bg:#090a0c;--s1:#101216;--s2:#171a20;--s3:#20242c;--line:#292e37;--line2:#3a414c;
+--text:#f4f1e9;--mut:#a3a8b2;--dim:#747b87;--a:#d7bb7f;--b:#b88b45;--c:#80683f;--red:#ff6b7a;--amber:#f5c26b;
 --grad:linear-gradient(135deg,var(--a),var(--b));--r:16px}
 *{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:90px}
 body{margin:0;min-height:100vh;background:var(--bg);color:var(--text);
@@ -346,6 +346,23 @@ box-shadow:0 8px 26px #e8b84a22;transition:.15s}.staff-banner .btn:hover{filter:
 .tabs a{padding:7px 14px;border-radius:99px;color:var(--mut);font-size:13px;font-weight:700}.tabs a:hover{color:var(--a);background:#1b160e}
 .bulk{display:flex;gap:8px}html{scroll-padding-top:120px}
 @media(prefers-reduced-motion:reduce){.card,.sidebar a,.server-card-bottom span:last-child{transition:none!important}}
+
+/* Sentinel charcoal + gold visual refinement */
+body:before{background:radial-gradient(680px 420px at 10% -8%,rgba(215,187,127,.10),transparent 70%),radial-gradient(720px 460px at 96% 0,rgba(184,139,69,.09),transparent 70%),radial-gradient(560px 380px at 55% 110%,rgba(128,104,63,.08),transparent 70%)}
+.nav,.topbar{background:rgba(9,10,12,.92);border-color:var(--line)}
+.sidebar{background:#0d0f12;border-color:var(--line)}
+.workspace-badge,.sidebar .nav-links a.on{border-color:rgba(215,187,127,.22);background:linear-gradient(110deg,rgba(215,187,127,.10),rgba(23,26,32,.94))}
+.dashboard-intro{border-color:rgba(215,187,127,.22);background:radial-gradient(ellipse at 86% 12%,rgba(215,187,127,.13),transparent 42%),linear-gradient(110deg,#171a20,#101216 62%,#15171b)}
+.overview-card,.card,.pc,.panel,.stat,.score{background:linear-gradient(145deg,#171a20,#101216);border-color:var(--line)}
+.card:hover{border-color:rgba(215,187,127,.42);box-shadow:0 18px 36px #00000055,0 0 0 1px rgba(215,187,127,.12)}
+.search input,.chips select,#sevfilter,select{background:#0d0f12;border-color:#343a44}
+.chip{background:#15181d;border-color:#343a44}
+.chip.on,.chip:hover,.tabs a:hover{color:var(--a);border-color:rgba(215,187,127,.45);background:rgba(215,187,127,.07)}
+.primary{background:linear-gradient(135deg,#f0d99f,#b88b45);color:#17130b;box-shadow:0 8px 26px rgba(184,139,69,.16)}
+.primary:hover{filter:brightness(1.08);box-shadow:0 12px 30px rgba(184,139,69,.22)}
+.notice{border-color:rgba(215,187,127,.28);background:rgba(215,187,127,.08);color:#e7d3a6}
+@media(max-width:760px){.sidebar{background:rgba(13,15,18,.97);border-bottom:1px solid var(--line)}.sidebar .nav-links a.on{background:rgba(215,187,127,.10)}}
+@media(prefers-reduced-motion:reduce){.primary,.card,.toggle{transition:none!important}}
 """
 
 DETAIL_JS = """
