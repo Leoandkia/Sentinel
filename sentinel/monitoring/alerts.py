@@ -79,7 +79,10 @@ class AlertManager:
                 )
                 continue
             try:
-                await channel.send(view=embed_layout(embed))
+                await channel.send(
+                    view=embed_layout(embed),
+                    allowed_mentions=discord.AllowedMentions.none(),
+                )
             except discord.HTTPException:
                 logger.exception(
                     "Could not send security alert to guild_id=%s channel_id=%s",

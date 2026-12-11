@@ -56,7 +56,9 @@ async def _respond(
     interaction: discord.Interaction, title: str, description: str
 ) -> None:
     await interaction.response.send_message(
-        view=embed_layout(_embed(title, description)), ephemeral=True
+        view=embed_layout(_embed(title, description)),
+        ephemeral=True,
+        allowed_mentions=discord.AllowedMentions.none(),
     )
 
 

@@ -9,6 +9,7 @@ import discord
 from sentinel.logging.discord_logs import send_configured_log
 from sentinel.logging.incidents import record_incident
 from sentinel.monitoring.alerts import AlertManager
+from sentinel.integrations.security_commands import _respond
 
 
 def _view_text(view: discord.ui.LayoutView) -> str:
@@ -20,6 +21,20 @@ def _view_text(view: discord.ui.LayoutView) -> str:
 
 
 class DiscordLogTests(unittest.IsolatedAsyncioTestCase):
+    async def test_security_report_response_disables_mentions(self) -> None:
+        interaction = SimpleNamespace(
+            response=SimpleNamespace(send_message=AsyncMock())
+        )
+
+        await _respond(interaction, "System check", "<@42> @everyone")
+
+        self.assertEqual(
+            interaction.response.send_message.await_args.kwargs[
+                "allowed_mentions"
+            ].to_dict(),
+            {"parse": []},
+        )
+
     async def test_configured_log_channel_receives_components_card(self) -> None:
         database = SimpleNamespace(
             get_category_log_channel=AsyncMock(return_value=20),
@@ -35,6 +50,9 @@ class DiscordLogTests(unittest.IsolatedAsyncioTestCase):
         database.get_category_log_channel.assert_awaited_once_with(10, "audit")
         guild.get_channel.assert_called_once_with(20)
         channel.send.assert_awaited_once()
+        self.assertEqual(
+            channel.send.await_args.kwargs["allowed_mentions"].to_dict(), {"parse": []}
+        )
         self.assertIn(
             "# Audit event", _view_text(channel.send.await_args.kwargs["view"])
         )
@@ -134,6 +152,11 @@ class DiscordLogTests(unittest.IsolatedAsyncioTestCase):
 
         primary.send.assert_awaited_once()
         reports.send.assert_awaited_once()
+        for channel in (primary, reports):
+            self.assertEqual(
+                channel.send.await_args.kwargs["allowed_mentions"].to_dict(),
+                {"parse": []},
+            )
         self.assertIn(
             "# Raid detected", _view_text(primary.send.await_args.kwargs["view"])
         )

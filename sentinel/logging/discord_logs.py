@@ -43,7 +43,9 @@ async def send_configured_log(
         return
 
     try:
-        await channel.send(view=embed_layout(embed))
+        await channel.send(
+            view=embed_layout(embed), allowed_mentions=discord.AllowedMentions.none()
+        )
     except discord.Forbidden:
         logger.error(
             "Missing permission to send audit log embed guild_id=%s channel_id=%s",
