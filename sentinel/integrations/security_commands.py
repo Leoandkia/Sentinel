@@ -44,7 +44,10 @@ _SECURITY_PERMISSIONS = (
 def _embed(title: str, description: str = "") -> discord.Embed:
     result = discord.Embed(
         title=title[:256],
-        description=description[:4000] or None,
+        description=(
+            description[:3979] + "\n[Content truncated]"
+            if len(description) > 4000 else description or None
+        ),
         color=discord.Color.blurple(),
         timestamp=discord.utils.utcnow(),
     )
@@ -565,7 +568,7 @@ def register_security_group(bot: SentinelBot) -> None:
         guild = await _staff_guild(bot, interaction)
         if guild is None:
             return
-        custom = await bot.database.get_category_log_channel(guild.id, "raid_monitor")
+        custom = await bot.database.get_category_log_channel(guild.id, "security")
         alert = await bot.database.get_alert_channel(guild.id)
         if alert is None:
             alert = bot.settings.alert_channel_id
@@ -586,7 +589,7 @@ def register_security_group(bot: SentinelBot) -> None:
         guild = await _staff_guild(bot, interaction)
         if guild is None:
             return
-        channel = await bot.database.get_category_log_channel(guild.id, "anti_nuke")
+        channel = await bot.database.get_category_log_channel(guild.id, "security")
         if channel is None:
             channel = await bot.database.get_alert_channel(guild.id)
         if channel is None:
@@ -610,7 +613,7 @@ def register_security_group(bot: SentinelBot) -> None:
         guild = await _staff_guild(bot, interaction)
         if guild is None:
             return
-        channel = await bot.database.get_category_log_channel(guild.id, "anti_spam")
+        channel = await bot.database.get_category_log_channel(guild.id, "moderation")
         if channel is None:
             channel = await bot.database.get_alert_channel(guild.id)
         if channel is None:
@@ -657,7 +660,6 @@ def register_security_group(bot: SentinelBot) -> None:
         if guild is None:
             return
         configured = await bot.database.get_category_log_channels(guild.id)
-        default = await bot.database.get_log_channel(guild.id)
         lines = []
         for category, label in LOG_CATEGORIES:
             channel_id = configured.get(category)
@@ -672,7 +674,7 @@ def register_security_group(bot: SentinelBot) -> None:
             route = (
                 f"custom: {_channel_label(guild, channel_id)}"
                 if channel_id is not None
-                else f"default log: {_channel_label(guild, default)}"
+                else "not configured"
             )
             lines.append(f"**{label}:** {route}")
         embed = _embed("Security log routing")
@@ -778,6 +780,7 @@ def register_security_group(bot: SentinelBot) -> None:
         for name, passed in (
             ("View Audit Log", bool(permissions and permissions.view_audit_log)),
             ("Server Members Intent", bot.intents.members),
+            ("Message Content Intent", bot.intents.message_content),
             ("Moderate Members", bool(permissions and permissions.moderate_members)),
             ("Kick Members", bool(permissions and permissions.kick_members)),
             ("Manage Roles", bool(permissions and permissions.manage_roles)),
@@ -792,7 +795,7 @@ def register_security_group(bot: SentinelBot) -> None:
             configured_log_channels = await bot.database.get_category_log_channels(
                 guild.id
             )
-            default_log_channel_id = await bot.database.get_log_channel(guild.id)
+            migration_complete = await bot.database.log_migration_complete(guild.id)
             alert_channel_id = await bot.database.get_alert_channel(guild.id)
             if alert_channel_id is None:
                 alert_channel_id = bot.settings.alert_channel_id
@@ -802,10 +805,10 @@ def register_security_group(bot: SentinelBot) -> None:
             )
             lines.append("⚠️ **Log/alert routing:** Could not read database settings.")
         else:
+            if not migration_complete:
+                lines.append("⚠️ **Log setup:** Migration is incomplete; run `/sentinel-setup` and review errors.")
             for category, label in LOG_CATEGORIES:
                 channel_id = configured_log_channels.get(category)
-                if channel_id is None and category != "bot_updates":
-                    channel_id = default_log_channel_id
                 channel = guild.get_channel(channel_id) if channel_id is not None else None
                 available = isinstance(channel, discord.TextChannel)
                 channel_permissions = (
@@ -942,8 +945,6 @@ def register_security_group(bot: SentinelBot) -> None:
             for name, passed in checks
         ]
         log_channel = await bot.database.get_category_log_channel(guild.id, "audit")
-        if log_channel is None:
-            log_channel = await bot.database.get_log_channel(guild.id)
         lines.append(
             f"{'✅' if log_channel else '⚠️'} **Audit log destination:** "
             f"{_channel_label(guild, log_channel)}"

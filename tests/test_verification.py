@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import unittest
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 import discord
 
@@ -48,7 +48,8 @@ class VerificationTests(unittest.IsolatedAsyncioTestCase):
             followup=SimpleNamespace(send=AsyncMock()),
         )
 
-        await _assign_verified_role(interaction, guild, member, role.id)
+        with patch("sentinel.integrations.verification._log_verification", new_callable=AsyncMock):
+            await _assign_verified_role(interaction, guild, member, role.id, SimpleNamespace())
 
         member.add_roles.assert_awaited_once_with(
             role, reason="Sentinel member verification"

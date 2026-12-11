@@ -49,31 +49,6 @@ SENSITIVE_ACTIONS = frozenset(
     }
 )
 
-_RULE_ACTIONS = frozenset(
-    {
-        "automod_rule_create",
-        "automod_rule_update",
-        "automod_rule_delete",
-        "automod_block_message",
-        "automod_flag_to_channel",
-        "automod_timeout",
-    }
-)
-_CHANNEL_ACTIONS = frozenset(
-    {
-        "channel_create",
-        "channel_delete",
-        "channel_update",
-        "overwrite_create",
-        "overwrite_update",
-        "overwrite_delete",
-        "thread_create",
-        "thread_update",
-        "thread_delete",
-        "invite_create",
-        "invite_delete",
-    }
-)
 _VOICE_ACTIONS = frozenset({"member_move", "member_disconnect"})
 _MODERATION_ACTIONS = frozenset(
     {
@@ -82,21 +57,23 @@ _MODERATION_ACTIONS = frozenset(
         "kick",
         "member_prune",
         "member_update",
-        "message_delete",
         "message_bulk_delete",
+        "member_role_update",
+        "automod_timeout_member",
     }
 )
 
 
-def audit_log_category(action: str, target: Any = None) -> str:
-    if action in _RULE_ACTIONS or action.startswith("automod_rule_"):
-        return "rule_logs"
+def audit_log_category(action: str, target: Any = None, changes: dict[str, Any] | None = None) -> str:
     if action in _VOICE_ACTIONS:
         return "voice_logs"
-    if action in _CHANNEL_ACTIONS:
-        if isinstance(target, (discord.VoiceChannel, discord.StageChannel)):
+    if action == "member_update":
+        changed = set(changes or {})
+        if changed & {"mute", "deaf"}:
             return "voice_logs"
-        return "channel_logs"
+        if changed & {"nick", "timed_out_until", "communication_disabled_until"}:
+            return "moderation"
+        return "audit"
     if action in _MODERATION_ACTIONS:
         return "moderation"
     return "audit"
@@ -237,6 +214,8 @@ class AuditMonitor:
         )
         if target_name:
             details["target_name"] = str(target_name)
+        if isinstance(entry.target, (discord.Member, discord.User)):
+            details["target_username"] = entry.target.name
         location = getattr(entry.extra, "channel", None) if entry.extra else None
         if location is None and isinstance(entry.target, discord.abc.GuildChannel):
             location = entry.target
@@ -269,6 +248,16 @@ class AuditMonitor:
             await self.database.set_checkpoint(checkpoint_name, str(entry.id))
             return
 
+        destination = audit_log_category(action, entry.target, changes)
+        if entry.reason and entry.reason.startswith("Sentinel automatic review:"):
+            destination = "security"
+        elif (
+            action == "member_role_update"
+            and entry.user is not None
+            and entry.user.bot
+            and not (entry.reason or "").startswith("Sentinel moderator_id=")
+        ):
+            destination = "audit"
         await send_configured_log(
             guild,
             self.database,
@@ -283,7 +272,7 @@ class AuditMonitor:
                 details=details,
                 sensitive=action in SENSITIVE_ACTIONS,
             ),
-            category=audit_log_category(action, entry.target),
+            category=destination,
         )
         await log_activity(
             self.database, guild.id, actor_id, "audit_action", action=action, target_id=target_id

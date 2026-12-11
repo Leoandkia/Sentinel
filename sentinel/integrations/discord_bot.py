@@ -31,7 +31,9 @@ from sentinel.intelligence.commands import register_intel_group
 from sentinel.intelligence.service import IntelService
 from sentinel.intelligence.store import IntelStore
 from sentinel.integrations.security_commands import register_security_group
-from sentinel.integrations.setup_commands import register_setup_command
+from sentinel.integrations.setup_commands import (
+    _execute_setup, register_setup_command, validate_log_destination,
+)
 from sentinel.integrations.verification import (
     VerificationView,
     register_verification_commands,
@@ -61,7 +63,7 @@ def _command_embed(
 ) -> discord.Embed:
     embed = discord.Embed(
         title=title[:256],
-        description=description[:4000],
+        description=(description[:3979] + "\n[Content truncated]") if len(description) > 4000 else description,
         color=color or discord.Color.blurple(),
         timestamp=discord.utils.utcnow(),
     )
@@ -95,6 +97,7 @@ class SentinelBot(discord.Client):
         intents = discord.Intents.none()
         intents.guilds = True
         intents.guild_messages = True
+        intents.message_content = True
         intents.members = True
         intents.moderation = True
         intents.voice_states = True
@@ -142,7 +145,11 @@ class SentinelBot(discord.Client):
         self._release_update_check_complete = False
         self._spam_action_locks: dict[tuple[int, int], asyncio.Lock] = {}
         self._spam_lock_users: dict[tuple[int, int], int] = {}
+        self._log_setup_locks: dict[int, asyncio.Lock] = {}
         self._register_commands()
+
+    def log_setup_lock(self, guild_id: int) -> asyncio.Lock:
+        return self._log_setup_locks.setdefault(guild_id, asyncio.Lock())
 
     async def protection_enabled(self, guild_id: int, feature: str) -> bool:
         defaults = {
@@ -598,9 +605,9 @@ class SentinelBot(discord.Client):
 
         @self.tree.command(
             name="sentinel-set-log-channel",
-            description="Choose the default channel for Sentinel logs",
+            description="Choose the audit log channel",
         )
-        @app_commands.describe(channel="Default text channel for Sentinel logs")
+        @app_commands.describe(channel="Text channel for audit logs")
         async def sentinel_set_log_channel(
             interaction: discord.Interaction, channel: discord.TextChannel
         ) -> None:
@@ -612,6 +619,9 @@ class SentinelBot(discord.Client):
                     "Manage Server permission is required.",
                     discord.Color.red(),
                 )
+                return
+            if not await self.database.log_migration_complete(guild.id):
+                await _send_embed_response(interaction, "Setup required", "Run `/sentinel-setup` before changing log routes.", discord.Color.red())
                 return
             bot_member = guild.me
             permissions = channel.permissions_for(bot_member) if bot_member else None
@@ -627,16 +637,24 @@ class SentinelBot(discord.Client):
                     discord.Color.red(),
                 )
                 return
-            await self.database.set_log_channel(guild.id, channel.id)
+            privacy_error = await validate_log_destination(guild, self.database, channel)
+            if privacy_error:
+                await _send_embed_response(interaction, "Channel is not private", privacy_error, discord.Color.red())
+                return
+            configured = await self.database.get_category_log_channels(guild.id)
+            if any(value == channel.id for key, value in configured.items() if key != "audit"):
+                await _send_embed_response(interaction, "Channel already in use", "Choose a separate audit log channel.", discord.Color.red())
+                return
+            await self.database.set_category_log_channel(guild.id, "audit", channel.id)
             await _send_embed_response(
                 interaction,
                 "Audit log channel updated",
-                f"Categories without a custom channel will use {channel.mention} for logs.",
+                f"Audit events will use {channel.mention}.",
             )
 
         @self.tree.command(
             name="sentinel-clear-log-channel",
-            description="Clear the default audit and moderation log channel",
+            description="Clear the audit log channel",
         )
         async def sentinel_clear_log_channel(interaction: discord.Interaction) -> None:
             guild = interaction.guild
@@ -648,11 +666,14 @@ class SentinelBot(discord.Client):
                     discord.Color.red(),
                 )
                 return
-            await self.database.set_log_channel(guild.id, None)
+            if not await self.database.log_migration_complete(guild.id):
+                await _send_embed_response(interaction, "Setup required", "Run `/sentinel-setup` before changing log routes.", discord.Color.red())
+                return
+            await self.database.set_category_log_channel(guild.id, "audit", None)
             await _send_embed_response(
                 interaction,
-                "Default log channel cleared",
-                "Category-specific log channels remain configured.",
+                "Audit log channel cleared",
+                "Audit events will not be sent until a destination is configured.",
             )
 
         log_group = app_commands.Group(
@@ -686,6 +707,9 @@ class SentinelBot(discord.Client):
                     discord.Color.red(),
                 )
                 return
+            if category.value != "bot_updates" and not await self.database.log_migration_complete(guild.id):
+                await _send_embed_response(interaction, "Setup required", "Run `/sentinel-setup` before changing log routes.", discord.Color.red())
+                return
             bot_member = guild.me
             permissions = channel.permissions_for(bot_member) if bot_member else None
             if (
@@ -699,6 +723,15 @@ class SentinelBot(discord.Client):
                     "Sentinel needs View Channel and Send Messages there.",
                     discord.Color.red(),
                 )
+                return
+            if category.value != "bot_updates":
+                privacy_error = await validate_log_destination(guild, self.database, channel)
+                if privacy_error:
+                    await _send_embed_response(interaction, "Channel is not private", privacy_error, discord.Color.red())
+                    return
+            configured = await self.database.get_category_log_channels(guild.id)
+            if any(value == channel.id for key, value in configured.items() if key != category.value):
+                await _send_embed_response(interaction, "Channel already in use", "Choose a separate channel for each destination.", discord.Color.red())
                 return
             await self.database.set_category_log_channel(
                 guild.id, category.value, channel.id
@@ -728,7 +761,6 @@ class SentinelBot(discord.Client):
                 )
                 return
             category_channels = await self.database.get_category_log_channels(guild.id)
-            default_channel_id = await self.database.get_log_channel(guild.id)
             alert_channel_id = await self.database.get_alert_channel(guild.id)
             if alert_channel_id is None:
                 alert_channel_id = self.settings.alert_channel_id
@@ -746,11 +778,6 @@ class SentinelBot(discord.Client):
                     )
                 elif channel_id is not None:
                     destination = f"<#{channel_id}> (category override)"
-                elif default_channel_id is not None:
-                    destination = (
-                        f"Logs: <#{default_channel_id}> (default); "
-                        f"alerts: {alert_destination}"
-                    )
                 else:
                     destination = (
                         f"Logs: not configured; alerts: {alert_destination}"
@@ -779,10 +806,12 @@ class SentinelBot(discord.Client):
                     discord.Color.red(),
                 )
                 return
+            if category.value != "bot_updates" and not await self.database.log_migration_complete(guild.id):
+                await _send_embed_response(interaction, "Setup required", "Run `/sentinel-setup` before changing log routes.", discord.Color.red())
+                return
             await self.database.set_category_log_channel(
                 guild.id, category.value, None
             )
-            default_channel_id = await self.database.get_log_channel(guild.id)
             alert_channel_id = await self.database.get_alert_channel(guild.id)
             if alert_channel_id is None:
                 alert_channel_id = self.settings.alert_channel_id
@@ -792,12 +821,7 @@ class SentinelBot(discord.Client):
             if category.value == "bot_updates":
                 fallback = "Public update announcements will be paused until a Bot updates channel is configured."
             else:
-                fallback = (
-                    f"Logs will use the default log channel <#{default_channel_id}>; "
-                    f"alerts will use {alert_destination}."
-                    if default_channel_id is not None
-                    else f"Logs will have no destination; alerts will use {alert_destination}."
-                )
+                fallback = f"Logs will have no destination; alerts will use {alert_destination}."
             await _send_embed_response(
                 interaction,
                 f"{LOG_CATEGORY_LABELS[category.value]} override cleared",
@@ -1184,6 +1208,13 @@ class SentinelBot(discord.Client):
         register_official_group(self)
 
     async def setup_hook(self) -> None:
+        if self.database.path.is_file():
+            backup = await create_backup(
+                self.database.path,
+                self.settings.backup_directory,
+                self.settings.backup_retention_days,
+            )
+            logger.info("Created pre-migration database backup: %s", backup)
         await self.database.initialize()
         await self.authz.initialize()
         await self._load_application_owner()
@@ -1205,6 +1236,9 @@ class SentinelBot(discord.Client):
                 self._start_supervised_task(
                     "sentinel-intel-sweep", self._intel_sweep_loop
                 ),
+                self._start_supervised_task(
+                    "sentinel-log-migration", self._migrate_log_routes
+                ),
             ]
         )
         if self.settings.dashboard_enabled:
@@ -1213,6 +1247,19 @@ class SentinelBot(discord.Client):
                     "sentinel-dashboard-runner", self._dashboard_loop
                 )
             )
+
+    async def _migrate_log_routes(self) -> None:
+        await self.wait_until_ready()
+        for guild in self.guilds:
+            if not await self.database.log_migration_complete(guild.id):
+                outcomes = await _execute_setup(self, guild)
+                for outcome in outcomes:
+                    logger.info("Log setup guild_id=%s: %s", guild.id, outcome)
+
+    async def on_guild_join(self, guild: discord.Guild) -> None:
+        outcomes = await _execute_setup(self, guild)
+        for outcome in outcomes:
+            logger.info("Log setup guild_id=%s: %s", guild.id, outcome)
 
     def _start_supervised_task(
         self, task_name: str, task_factory: Callable[[], Awaitable[None]]
@@ -1461,6 +1508,76 @@ class SentinelBot(discord.Client):
                 self._spam_lock_users.pop(key)
                 self._spam_action_locks.pop(key)
 
+    async def on_message_edit(self, before: discord.Message, after: discord.Message) -> None:
+        if before.guild is None or before.author.bot or before.content == after.content:
+            return
+        embed = _command_embed("Message Edited", "")
+        embed.add_field(name="User", value=before.author.mention, inline=False)
+        embed.add_field(name="Channel", value=before.channel.mention, inline=False)
+        embed.add_field(
+            name="Details",
+            value=f"**Before:** {before.content or '[no text]'}\n**After:** {after.content or '[no text]'}",
+            inline=False,
+        )
+        await send_configured_log(before.guild, self.database, embed, category="audit")
+
+    async def on_raw_message_edit(self, payload: discord.RawMessageUpdateEvent) -> None:
+        if payload.guild_id is None or payload.cached_message is not None:
+            return
+        guild = self.get_guild(payload.guild_id)
+        if guild is None:
+            return
+        author = payload.data.get("author") or {}
+        if author.get("bot"):
+            return
+        user_id = author.get("id")
+        content = payload.data.get("content", "[content unavailable]")
+        embed = _command_embed("Message Edited", "")
+        if user_id and str(user_id).isdecimal():
+            username = author.get("username")
+            value = f"<@{user_id}>"
+            if isinstance(username, str):
+                value += f"\n**Username:** `{username}`"
+            embed.add_field(name="User", value=value, inline=False)
+        embed.add_field(name="Channel", value=f"<#{payload.channel_id}>", inline=False)
+        embed.add_field(
+            name="Details",
+            value=f"Before: [message not cached]\nAfter: {content}\nMessage ID: `{payload.message_id}`",
+            inline=False,
+        )
+        await send_configured_log(guild, self.database, embed, category="audit")
+
+    async def on_raw_message_delete(self, payload: discord.RawMessageDeleteEvent) -> None:
+        if payload.guild_id is None:
+            return
+        guild = self.get_guild(payload.guild_id)
+        if guild is None:
+            return
+        message = payload.cached_message
+        if message is not None and message.author.bot:
+            return
+        content = message.content if message is not None else "[message not cached]"
+        embed = _command_embed("Message Deleted", "")
+        if message is not None:
+            embed.add_field(name="User", value=message.author.mention, inline=False)
+        embed.add_field(name="Channel", value=f"<#{payload.channel_id}>", inline=False)
+        embed.add_field(
+            name="Details", value=f"{content or '[no text]'}\nMessage ID: `{payload.message_id}`",
+            inline=False,
+        )
+        await send_configured_log(guild, self.database, embed, category="audit")
+
+    async def on_raw_bulk_message_delete(self, payload: discord.RawBulkMessageDeleteEvent) -> None:
+        if payload.guild_id is None:
+            return
+        guild = self.get_guild(payload.guild_id)
+        if guild is None:
+            return
+        embed = _command_embed("Messages Purged", "")
+        embed.add_field(name="Channel", value=f"<#{payload.channel_id}>", inline=False)
+        embed.add_field(name="Details", value=f"{len(payload.message_ids)} messages deleted.", inline=False)
+        await send_configured_log(guild, self.database, embed, category="moderation")
+
     async def _report_automated_moderation(
         self,
         guild: discord.Guild,
@@ -1481,18 +1598,12 @@ class SentinelBot(discord.Client):
             details=details,
         )
         notification = f"Member: <@{member.id}> (`{member.id}`)\n{details}"
-        await self.alerts.send(
-            guild, title, notification, severity, category="anti_spam"
+        sent_channel_id = await send_configured_log(
+            guild, self.database, _command_embed(title, notification), category="anti_spam"
         )
-        await send_configured_log(
-            guild,
-            self.database,
-            _command_embed(
-                title,
-                notification,
-                discord.Color.red() if severity == "high" else discord.Color.orange(),
-            ),
-            category="anti_spam",
+        await self.alerts.send(
+            guild, title, notification, severity, category="anti_spam",
+            already_sent_channel_id=sent_channel_id,
         )
 
     async def _kick_spam_member(
@@ -1759,7 +1870,7 @@ class SentinelBot(discord.Client):
             self.database,
             _command_embed(
                 "Member joined",
-                f"{member.mention} (`{member.id}`)\n"
+                f"User: {member.mention}\n"
                 f"Bot account: {'yes' if member.bot else 'no'}",
                 discord.Color.green(),
             ),
@@ -1842,7 +1953,7 @@ class SentinelBot(discord.Client):
             self.database,
             _command_embed(
                 "Member left",
-                f"{member.mention} (`{member.id}`)",
+                f"User: {member.mention}",
                 discord.Color.blurple(),
             ),
             category="member_activity",
@@ -1867,36 +1978,6 @@ class SentinelBot(discord.Client):
                 "member_roles_changed",
                 added_role_ids=added,
                 removed_role_ids=removed,
-            )
-            added_roles = []
-            for role_id in added:
-                role = after.guild.get_role(role_id)
-                added_roles.append(
-                    f"{role.mention} (`{role_id}`)"
-                    if role is not None
-                    else f"Role `{role_id}`"
-                )
-            removed_roles = []
-            for role_id in removed:
-                role = before.guild.get_role(role_id)
-                removed_roles.append(
-                    f"{role.mention} (`{role_id}`)"
-                    if role is not None
-                    else f"Role `{role_id}`"
-                )
-            role_changes = []
-            if added_roles:
-                role_changes.append("**Added:** " + ", ".join(added_roles))
-            if removed_roles:
-                role_changes.append("**Removed:** " + ", ".join(removed_roles))
-            embed = _command_embed(
-                "Member roles changed",
-                f"**Member:** {after.mention} (`{after.id}`)\n"
-                + "\n".join(role_changes),
-                discord.Color.orange(),
-            )
-            await send_configured_log(
-                after.guild, self.database, embed, category="member_activity"
             )
 
     async def on_voice_state_update(
@@ -1944,8 +2025,14 @@ class SentinelBot(discord.Client):
             before_channel_id=before_channel.id if before_channel else None,
             after_channel_id=after_channel.id if after_channel else None,
         )
+        title = (
+            "Member Joined Voice" if before_channel is None and after_channel is not None
+            else "Member Left Voice" if before_channel is not None and after_channel is None
+            else "Member Moved" if before_channel != after_channel
+            else "Voice Settings Changed"
+        )
         embed = _command_embed(
-            "Voice activity",
+            title,
             f"**Member:** {member.mention} (`{member.id}`)\n"
             f"**Changes:**\n" + "\n".join(f"• {change}" for change in changes),
             discord.Color.blurple(),

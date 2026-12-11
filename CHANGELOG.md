@@ -30,3 +30,13 @@
 - Permit management with issuer-authority caps; the bot honours active `rule_bypass` permits (anti-spam, new-account timeout).
 - Hash-chained, trigger-protected audit log. Migration `0004_staff_platform.sql`.
 - Set `STAFF_OWNER_USERNAME` (or `BOT_OWNER_ID` with a linked Discord login, or `python main.py --make-owner USER`) to designate the first Owner.
+
+## Administration: logging redesign
+
+- Four private log destinations replace per-feature destinations; Bot updates
+  remains separate. Alerts retain their configured fallback and legacy copies.
+- Startup backs up SQLite before log migration. Existing log channels and
+  messages are retained; staff can review and explicitly confirm deletion from
+  Discord or the dashboard.
+- Enable Message Content Intent for message edit/delete content. Missing
+  ordinary log destinations are reported by the system check, not redirected.

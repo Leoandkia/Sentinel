@@ -21,8 +21,8 @@ require confirmation.
 - The bot invited with the `bot` and `applications.commands` OAuth scopes
 - Discord's **Server Members Intent** enabled for the application and allowed
   for the bot
-- Message events enabled for the bot; the privileged Message Content Intent is
-  not required because Sentinel counts message events and mention metadata only
+- Discord's privileged **Message Content Intent** enabled for the application.
+  Sentinel uses it for message edit and delete logs.
 
 Use the least Discord permissions needed:
 
@@ -42,9 +42,8 @@ Use the least Discord permissions needed:
 - Move Members
 
 Do not grant Administrator. The audit monitor will log a warning if View Audit
-Log is missing. Audit embeds include server, actor/target IDs, channel context
-when Discord provides it, the audit-entry ID, a readable change summary, and
-both UTC and host-local timestamps with the host's timezone and offset.
+Log is missing. Components V2 log cards contain available actor/target IDs,
+channel context, change details, and a Discord timestamp.
 Member join and role activity monitoring depends on the privileged Server
 Members Intent.
 
@@ -74,41 +73,39 @@ slash commands may take some time to appear after first synchronization.
 See [.env.example](.env.example) for the complete variable list. Important
 settings:
 
-- `ALERT_CHANNEL_ID`: optional fallback destination for security embeds.
+- `ALERT_CHANNEL_ID`: optional fallback destination for security alerts.
   Configure a channel separately for each server with
   `/sentinel-set-alert-channel`; if no usable channel is configured, alerts are
   logged to the application output.
-- `/sentinel-logs set`, `/sentinel-logs show`, and `/sentinel-logs clear`:
-  configure separate destinations for raid monitoring, anti-nuke, anti-spam,
-  incident response, suspicious activity, audit, moderation, member activity,
-  rules/AutoMod, channel changes, voice activity, security reports, bot errors,
-  and public bot updates. Category channels receive category logs and alerts
-  when applicable; security alerts are also mirrored to the security-reports
-  channel when configured. Categories
-  without a custom destination use the default log channel for logs and the
-  configured alert channel for alerts. **Bot updates** require an explicitly
-  configured public destination and do not use the default log fallback.
-- `/sentinel-setup`: preview and optionally create/reuse 13 log destinations
-  for member, moderation, rules, channel, voice, audit, raid, anti-nuke,
-  anti-spam, suspicious activity, incident reports, security reports, and bot
-  errors. Public update destinations are configured separately with
-  `/sentinel-logs set` and the **Bot updates** category. The command requires
-  Manage Server from the administrator and Manage Channels from Sentinel. It
-  asks for confirmation before making changes.
-  Existing matching channels are reused without changing their permissions,
-  names, or locations. Newly created channels are private to administrators,
-  Manage Server roles, and configured Sentinel staff; add staff with the
-  Sentinel staff commands before running setup if they need access. Setup
-  reports each channel and routing result, including partial failures.
-- `/sentinel-set-log-channel` chooses the default log destination for categories
-  without a custom channel. `/sentinel-clear-log-channel` clears that default;
-  category-specific channels remain configured. The bot needs View Channel
-  and Send Messages in each destination. Message contents are not collected or
-  logged.
+- `/sentinel-logs set`, `/sentinel-logs show`, and `/sentinel-logs clear`
+  configure four separate destinations: **mod-logs**, **security-logs**,
+  **voice-logs**, and **audit-logs**. Ordinary logs have no fallback; the system
+  check reports missing destinations. Alerts retain the server/global alert
+  fallback and any pre-existing security-reports copy. **Bot updates** stays
+  separate and requires an explicitly configured destination.
+- `/sentinel-setup` previews and configures the four channels in a private
+  `Logs` category. It creates missing channels, moves matching channels into
+  the   category, names them for their destination, and synchronizes their permissions. Configure Sentinel staff
+  first, then rerun setup when staff access changes. Discord administrators
+  bypass channel permission restrictions. The command requires Manage Server
+  and Sentinel requires Manage Channels; it asks for confirmation.
+- Setup also runs for newly joined servers. On startup Sentinel makes a SQLite
+  backup before migrating existing servers. Existing destinations and messages
+  are retained. Legacy channels in an old Sentinel category are moved to
+  `Sentinel Legacy Logs` without synchronizing their existing overwrites;
+  other old destinations remain in place. `/sentinel-legacy-logs list`
+  and the dashboard list their IDs; `/sentinel-legacy-logs delete` and the
+  dashboard require a separate confirmation before deleting one channel and
+  all its messages. Active destinations cannot be deleted this way.
+- `/sentinel-set-log-channel` and `/sentinel-clear-log-channel` configure the
+  audit destination. The bot needs View Channel and Send Messages there.
+  Message edits and deletes include available message content; uncached content
+  may be unavailable, and long content is truncated.
 - `/sentinel-staff-add`, `/sentinel-staff-remove`,
   `/sentinel-staff-role-add`, and `/sentinel-staff-role-remove`: manage staff
   access per server from Discord; no staff IDs or role IDs need to be added to
   `.env`.
+
 - `ANTI_RAID_JOIN_THRESHOLD` and `ANTI_RAID_WINDOW_SECONDS`: join-burst alert
   threshold.
 - `ANTI_NUKE_ACTION_THRESHOLD` and `ANTI_NUKE_WINDOW_SECONDS`: threshold for
@@ -137,6 +134,20 @@ settings:
 - `DATABASE_PATH`, `BACKUP_DIRECTORY`, and `BACKUP_INTERVAL_HOURS`: local
   SQLite storage and scheduled backup settings. `BACKUP_RETENTION_DAYS`
   removes old Sentinel-generated backups; pre-restore safety copies are kept.
+
+### Log routing
+
+| Events | Destination |
+| --- | --- |
+| Bans, unbans, kicks, member prunes, staff role and nickname changes, timeouts, warnings, bulk deletes, AutoMod timeouts and Sentinel anti-spam strikes, warnings, timeouts and kicks | `mod-logs` |
+| Raid/join-burst detection, suspicious-account review and timeouts, anti-nuke threshold and sensitive-action alerts, security incidents and intelligence join reports | `security-logs` |
+| Voice joins, leaves, moves, disconnects, server mute/deafen and other voice-state changes | `voice-logs` |
+| Message edits and single deletes, member joins/leaves, verification results and automatic role grants, channel/role/server changes, invites, webhooks, emoji/sticker changes, bot errors and all other audit events | `audit-logs` |
+| Release announcements | Separate **Bot updates** channel |
+
+Discord audit entries and gateway events can describe the same action and may
+produce separate cards in the same category. Security alerts may additionally
+use the configured alert fallback and pre-existing security-reports copy.
 
 Test the automatic anti-spam thresholds in a private server before production.
 Raid detection automatically records an incident and alerts staff without
@@ -205,7 +216,7 @@ opens the protected `/dashboard` page. The dashboard defaults to
 connected servers, and recent incidents, and lets the
 deployment operator enable or disable raid-burst alerts, anti-nuke burst
 alerts, anti-spam, and suspicious new-account timeouts for each server. It also
-configures alert, default log, and category-specific log channels. Changes are
+configures alert, log category, and update channels. Changes are
 stored in SQLite and take effect without restarting Sentinel. A setting that
 has not been changed in the dashboard inherits its environment-configured
 default.
@@ -256,7 +267,7 @@ The dashboard requires `DATABASE_URL`; set it to `${{Postgres.DATABASE_URL}}`.
   security-log channels; Manage Server required, and Sentinel needs Manage
   Channels to create missing destinations.
 - `/sentinel-set-log-channel` and `/sentinel-clear-log-channel` — configure or
-  clear the default log channel; Manage Server required.
+  clear the audit log channel; Manage Server required.
 - `/sentinel-staff-add` and `/sentinel-staff-remove` — manage local staff access;
   Manage Server required.
 - `/sentinel-staff-role-add` and `/sentinel-staff-role-remove` — grant or revoke
@@ -356,11 +367,10 @@ tests/                          Detector and recovery tests
 - Audit entries are polled every `AUDIT_POLL_SECONDS`; a first run establishes
   a starting cursor rather than replaying old audit history. Audit forwarding
   therefore follows Discord's polling interval.
-- Member join/leave metadata is logged to the selected channel. Message edits
-  and deletions, including message contents, are not collected.
-  - Message-spam detection uses Discord's message event and mention metadata; it
-    does not read or store message text. Audit-log entry gateway events are handled
-    immediately, with periodic polling retained as a fallback.
+- Member join/leave metadata and available message edits and deletions are logged.
+  Uncached messages cannot include their original content. Message-spam detection
+  uses event and mention metadata. Audit-log gateway events are handled immediately,
+  with periodic polling retained as a fallback.
 - Raid and anti-nuke detectors alert staff but do not automatically roll back
   server configuration. Automatic moderation is limited to the anti-spam
   escalation policy described above.

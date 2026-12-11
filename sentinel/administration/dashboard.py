@@ -33,6 +33,7 @@ from sentinel.administration.portal import Deps, register_portal
 from sentinel.database.manager import Database
 from sentinel.intelligence.dashboard import register_intel
 from sentinel.logging.categories import LOG_CATEGORIES
+from sentinel.integrations.setup_commands import delete_legacy_channel, validate_log_destination
 from sentinel.monitoring.system import system_snapshot
 from sentinel.security.auth import DashboardLoginLimiter
 from sentinel.security.authz import Authorizer, get_authorizer
@@ -238,6 +239,7 @@ def create_dashboard_app(
     accounts: AccountStore,
 ) -> FastAPI:
     app = FastAPI(title="Sentinel", docs_url=None, redoc_url=None)
+    legacy_confirmations: dict[str, tuple[int, int, int, float]] = {}
     login_limiter = DashboardLoginLimiter()
     register_limiter = DashboardLoginLimiter(maximum_attempts=5, window_seconds=3600)
     registration_enabled = getattr(settings, "registration_enabled", True)
@@ -931,15 +933,13 @@ rel="noopener noreferrer">Join the Discord</a></div></section>
             alert_options=_channel_options(
                 selected, await database.get_alert_channel(selected.id)
             ),
-            default_options=_channel_options(
-                selected, await database.get_log_channel(selected.id)
-            ),
             categories=[
                 (category, label, _channel_options(selected, category_channels.get(category)))
                 for category, label in LOG_CATEGORIES
             ],
             incidents=await database.recent_incidents(selected.id, 20),
             saved=saved == "1",
+            legacy_channels=await database.legacy_log_channels(selected.id),
         )
         return HTMLResponse(
             pages.shell(page, data.name, pages.detail(page, data), "servers", pages.DETAIL_JS),
@@ -1024,16 +1024,76 @@ rel="noopener noreferrer">Join the Discord</a></div></section>
             return channel_id
 
         alert_channel_id = channel_id_for("alert_channel_id")
-        log_channel_id = channel_id_for("log_channel_id")
+        log_channel_id = await database.get_log_channel(guild_id)
         category_channels: dict[str, int | None] = {}
         for category, _ in LOG_CATEGORIES:
             category_channels[category] = channel_id_for(f"category_{category}")
+            channel_id = category_channels[category]
+            if channel_id is not None and category != "bot_updates":
+                channel = guild.get_channel(channel_id)
+                if not isinstance(channel, discord.TextChannel):
+                    raise HTTPException(status_code=400, detail="Invalid log destination")
+                privacy_error = await validate_log_destination(guild, database, channel)
+                if privacy_error:
+                    raise HTTPException(status_code=400, detail=privacy_error)
+        active = [value for value in category_channels.values() if value is not None]
+        if len(active) != len(set(active)):
+            raise HTTPException(status_code=400, detail="Choose a different channel for each destination")
+        if not await database.log_migration_complete(guild_id):
+            raise HTTPException(status_code=409, detail="Log setup must complete before changing destinations")
         await database.set_channel_routing(
             guild_id, alert_channel_id, log_channel_id, category_channels
         )
         return RedirectResponse(
             f"/dashboard?guild_id={guild_id}&saved=1",
             status_code=status.HTTP_303_SEE_OTHER,
+        )
+
+    @app.post("/settings/legacy-logs/confirm", response_class=HTMLResponse)
+    async def confirm_legacy_delete(
+        request: Request, session: Session = Depends(authenticate_active)
+    ) -> HTMLResponse:
+        require_same_origin(request)
+        form = await parse_form(request)
+        require_csrf(session, form)
+        try:
+            guild_id, channel_id = int(form["guild_id"]), int(form["channel_id"])
+        except (KeyError, ValueError) as error:
+            raise HTTPException(status_code=400, detail="Invalid channel selection") from error
+        get_guild(guild_id, session)
+        if channel_id not in await database.legacy_log_channels(guild_id):
+            raise HTTPException(status_code=404, detail="Legacy channel not found")
+        now = time.monotonic()
+        for token, value in list(legacy_confirmations.items()):
+            if value[3] < now:
+                del legacy_confirmations[token]
+        token = secrets.token_urlsafe(32)
+        legacy_confirmations[token] = (session.user.id, guild_id, channel_id, now + 120)
+        return HTMLResponse(
+            "<h1>Confirm permanent deletion</h1>"
+            f"<p>Delete channel {channel_id} and all its messages? This cannot be undone.</p>"
+            '<form method="post" action="/settings/legacy-logs/delete">'
+            f'{csrf_field(session)}<input type="hidden" name="confirmation" value="{token}">'
+            '<button type="submit">Delete channel and messages</button></form>',
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.post("/settings/legacy-logs/delete", response_class=HTMLResponse)
+    async def delete_legacy(
+        request: Request, session: Session = Depends(authenticate_active)
+    ) -> HTMLResponse:
+        require_same_origin(request)
+        form = await parse_form(request)
+        require_csrf(session, form)
+        confirmation = legacy_confirmations.pop(form.get("confirmation", ""), None)
+        if confirmation is None or confirmation[0] != session.user.id or confirmation[3] < time.monotonic():
+            raise HTTPException(status_code=400, detail="Confirmation expired or invalid")
+        _, guild_id, channel_id, _ = confirmation
+        guild = get_guild(guild_id, session)
+        result = await delete_legacy_channel(bot, guild, channel_id)
+        return HTMLResponse(
+            f"<p>{_escape(result)}</p><a href='/dashboard?guild_id={guild_id}'>Return to server</a>",
+            headers={"Cache-Control": "no-store"},
         )
 
     return app
