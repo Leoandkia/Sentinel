@@ -41,10 +41,10 @@ class DetailData:
     roles: int
     protections: list[Protection]
     alert_options: str
-    default_options: str
     categories: list[tuple[str, str, str]]  # (category, label, options_html)
     incidents: list[dict]
     saved: bool = False
+    legacy_channels: list[int] = field(default_factory=list)
 
 
 @dataclass
@@ -699,6 +699,13 @@ def detail(page: Page, data: DetailData) -> str:
         )
 
     bulk = f'<div class="bulk">{bulk_form(True)}{bulk_form(False)}</div>'
+    legacy = "".join(
+        f'<form method="post" action="/settings/legacy-logs/confirm">{csrf}'
+        f'<input type="hidden" name="guild_id" value="{data.guild_id}">'
+        f'<input type="hidden" name="channel_id" value="{channel_id}">'
+        f'<span>Channel ID {channel_id}</span> <button type="submit">Review deletion</button></form>'
+        for channel_id in data.legacy_channels
+    ) or "<p>No legacy log channels are recorded.</p>"
     staff_crumb = '<a href="/portal">Staff Portal</a><span>/</span>' if page.extra.get("staff") else ""
     s = page.system
     return f"""<div class="crumb">{staff_crumb}<a href="/dashboard">All servers</a><span>/</span><span>{esc(data.name)}</span></div>{notice}
@@ -714,8 +721,9 @@ def detail(page: Page, data: DetailData) -> str:
 <section class="panel"><form method="post" action="/settings/channels">{csrf}
 <input type="hidden" name="guild_id" value="{data.guild_id}"><div class="rgrid">
 <label>Security alert channel<select name="alert_channel_id">{data.alert_options}</select></label>
-<label>Default log channel<select name="log_channel_id">{data.default_options}</select></label>{categories}</div>
+{categories}</div>
 <button class="primary" type="submit">Save destinations</button></form></section>
+<section class="panel"><h2>Legacy log channels</h2><p>Messages remain until a channel is explicitly deleted.</p>{legacy}</section>
 <div class="sec" id="incidents"><div><span class="eyebrow">Security activity</span><h2>Recent incidents</h2></div>
 <select id="sevfilter" aria-label="Filter incidents by level"><option value="">All levels</option><option value="high">High</option>
 <option value="medium">Medium</option><option value="low">Low</option></select></div>

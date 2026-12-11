@@ -1,18 +1,26 @@
 LOG_CATEGORIES = (
-    ("raid_monitor", "Raid monitor"),
-    ("anti_nuke", "Anti-nuke"),
-    ("anti_spam", "Anti-spam"),
-    ("incident_response", "Incident response"),
-    ("suspicious_activity", "Suspicious activity"),
-    ("audit", "Audit log"),
     ("moderation", "Moderation"),
-    ("member_activity", "Member activity"),
-    ("rule_logs", "Rules and AutoMod"),
-    ("channel_logs", "Channel changes"),
+    ("security", "Security"),
     ("voice_logs", "Voice activity"),
-    ("security_reports", "Security reports"),
-    ("bot_errors", "Bot errors"),
+    ("audit", "Audit log"),
     ("bot_updates", "Bot updates"),
 )
 
 LOG_CATEGORY_LABELS = dict(LOG_CATEGORIES)
+
+LEGACY_CATEGORIES = {
+    "raid_monitor": "security",
+    "anti_nuke": "security",
+    "anti_spam": "moderation",
+    "incident_response": "security",
+    "suspicious_activity": "security",
+    "member_activity": "audit",
+    "rule_logs": "audit",
+    "channel_logs": "audit",
+    "security_reports": "security",
+    "bot_errors": "audit",
+}
+
+
+def log_category(category: str) -> str:
+    return LEGACY_CATEGORIES.get(category, category if category in LOG_CATEGORY_LABELS else "audit")

@@ -181,11 +181,12 @@ async def _log_warning(
 ) -> None:
     embed = _embed(
         f"Moderation: {action}",
-        f"Moderator: {moderator.mention} (`{moderator.id}`)\n"
-        f"Member: {member.mention} (`{member.id}`)\n"
-        f"Reason: {reason[:1000]}",
+        "",
         discord.Color.orange(),
     )
+    embed.add_field(name="User", value=member.mention, inline=False)
+    embed.add_field(name="Moderator", value=moderator.mention, inline=False)
+    embed.add_field(name="Reason", value=reason, inline=False)
     await send_configured_log(guild, bot.database, embed, category="moderation")
 
 

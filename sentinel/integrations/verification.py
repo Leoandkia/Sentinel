@@ -9,6 +9,7 @@ import discord
 from discord import app_commands
 
 from sentinel.security.authz import manages_guild
+from sentinel.logging.discord_logs import send_configured_log
 from sentinel.ui_components import EmbedLayoutView
 
 if TYPE_CHECKING:
@@ -29,6 +30,7 @@ async def _assign_verified_role(
     guild: discord.Guild,
     member: discord.Member,
     role_id: int,
+    bot: SentinelBot,
 ) -> None:
     role = guild.get_role(role_id)
     bot_member = guild.me
@@ -37,6 +39,7 @@ async def _assign_verified_role(
             interaction,
             "Verification is not configured correctly. Please contact a server moderator.",
         )
+        await _log_verification(bot, guild, member, "Verification Failed", "Verification role is unavailable.")
         return
     if (
         not bot_member.guild_permissions.manage_roles
@@ -46,9 +49,11 @@ async def _assign_verified_role(
             interaction,
             "Sentinel cannot assign the verification role. Please contact a server moderator.",
         )
+        await _log_verification(bot, guild, member, "Verification Failed", "Sentinel cannot assign the verification role.")
         return
     if role in member.roles:
         await _respond(interaction, "You are already verified.")
+        await _log_verification(bot, guild, member, "Verification Complete", "Member already had the verification role.")
         return
     try:
         await member.add_roles(role, reason="Sentinel member verification")
@@ -63,8 +68,17 @@ async def _assign_verified_role(
             interaction,
             "Sentinel could not assign your role. Please contact a server moderator.",
         )
+        await _log_verification(bot, guild, member, "Verification Failed", "Role assignment failed.")
         return
     await _respond(interaction, "Verification complete. Your member role was assigned.")
+    await _log_verification(bot, guild, member, "Verification Complete", "Verification role assigned.")
+
+
+async def _log_verification(
+    bot: SentinelBot, guild: discord.Guild, member: discord.Member, title: str, details: str
+) -> None:
+    embed = discord.Embed(title=title, description=f"User: {member.mention}\nDetails: {details}")
+    await send_configured_log(guild, bot.database, embed, category="audit")
 
 
 class MathVerificationModal(discord.ui.Modal):
@@ -119,6 +133,7 @@ class MathVerificationModal(discord.ui.Modal):
                 interaction,
                 "Verification settings changed. Please start again from the verification button.",
             )
+            await _log_verification(self.bot, guild, member, "Verification Failed", "Verification settings changed.")
             return
         answer = self.answer.value.strip()
         if not answer.isdecimal() or int(answer) != self.expected_answer:
@@ -126,9 +141,10 @@ class MathVerificationModal(discord.ui.Modal):
                 interaction,
                 "That answer was not correct. Please try again from the verification button.",
             )
+            await _log_verification(self.bot, guild, member, "Verification Failed", "Incorrect answer.")
             return
         await _assign_verified_role(
-            interaction, guild, member, self.role_id
+            interaction, guild, member, self.role_id, self.bot
         )
 
 
@@ -163,6 +179,7 @@ class _VerificationButton(discord.ui.Button):
                 interaction,
                 "Member verification is not configured. Please contact a server moderator.",
             )
+            await _log_verification(self.bot, guild, member, "Verification Failed", "Verification is not configured.")
             return
         if config["mode"] == "math":
             first = secrets.randbelow(9) + 2
@@ -181,6 +198,7 @@ class _VerificationButton(discord.ui.Button):
             guild,
             member,
             int(config["role_id"]),
+            self.bot,
         )
 
 

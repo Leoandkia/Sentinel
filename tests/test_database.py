@@ -14,6 +14,33 @@ from sentinel.logging.discord_logs import audit_entry_embed
 
 
 class DatabaseTests(unittest.IsolatedAsyncioTestCase):
+    async def test_log_migration_retains_legacy_ids_and_alert_copy(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            path = Path(temporary_directory) / "sentinel.sqlite3"
+            database = Database(path)
+            await database.initialize()
+            with sqlite3.connect(path) as db:
+                db.executemany(
+                    "INSERT INTO guild_log_channels VALUES (?, ?, ?)",
+                    [
+                        (10, "anti_spam", 31), (10, "raid_monitor", 32),
+                        (10, "security_reports", 33), (10, "bot_updates", 34),
+                        (10, "audit", 35),
+                    ],
+                )
+                db.execute("INSERT INTO guild_settings VALUES (10, 36, 37)")
+            routes = {"moderation": 40, "security": 41, "voice_logs": 42, "audit": 35}
+            with self.assertRaises(ValueError):
+                await database.complete_log_migration(10, {"audit": 35}, None)
+            self.assertFalse(await database.log_migration_complete(10))
+            await database.complete_log_migration(10, routes, 38)
+            self.assertEqual(await database.legacy_log_channels(10), [31, 32, 37])
+            self.assertEqual(await database.get_legacy_alert_copy(10), 33)
+            self.assertEqual(await database.get_category_log_channels(10), {**routes, "bot_updates": 34})
+            await database.complete_log_migration(10, routes, 38)
+            self.assertEqual(await database.legacy_log_channels(10), [31, 32, 37])
+            self.assertEqual(await database.get_legacy_alert_copy(10), 33)
+
     async def test_persistence_audit_deduplication_and_staff_access(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
             database = Database(Path(temporary_directory) / "sentinel.sqlite3")
@@ -27,8 +54,8 @@ class DatabaseTests(unittest.IsolatedAsyncioTestCase):
             await database.add_staff_role(10, 40, 99)
             await database.set_alert_channel(10, 30)
             await database.set_log_channel(10, 31)
-            await database.set_category_log_channel(10, "anti_spam", 32)
-            await database.set_category_log_channel(10, "raid_monitor", 33)
+            await database.set_category_log_channel(10, "moderation", 32)
+            await database.set_category_log_channel(10, "security", 33)
             incident_id = await database.create_incident(
                 10, "high", "Test incident", "Review required", actor_id=20
             )
@@ -41,14 +68,14 @@ class DatabaseTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(await database.has_staff_role(11, {40}))
             self.assertEqual(await database.get_alert_channel(10), 30)
             self.assertEqual(await database.get_log_channel(10), 31)
-            self.assertEqual(await database.get_category_log_channel(10, "anti_spam"), 32)
+            self.assertEqual(await database.get_category_log_channel(10, "moderation"), 32)
             self.assertEqual(
                 await database.get_category_log_channels(10),
-                {"anti_spam": 32, "raid_monitor": 33},
+                {"moderation": 32, "security": 33},
             )
             self.assertIsNone(await database.get_alert_channel(11))
             self.assertIsNone(await database.get_log_channel(11))
-            self.assertIsNone(await database.get_category_log_channel(11, "anti_spam"))
+            self.assertIsNone(await database.get_category_log_channel(11, "moderation"))
             self.assertEqual(incident_id, 1)
             self.assertEqual(
                 await database.get_counts(10),
@@ -125,9 +152,9 @@ class DatabaseTests(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as temporary_directory:
             database = Database(Path(temporary_directory) / "sentinel.sqlite3")
             await database.initialize()
-            await database.set_category_log_channel(10, "anti_spam", 32)
-            await database.set_category_log_channel(10, "anti_spam", None)
-            self.assertIsNone(await database.get_category_log_channel(10, "anti_spam"))
+            await database.set_category_log_channel(10, "moderation", 32)
+            await database.set_category_log_channel(10, "moderation", None)
+            self.assertIsNone(await database.get_category_log_channel(10, "moderation"))
             with self.assertRaises(ValueError):
                 await database.set_category_log_channel(10, "unknown", 32)
 
@@ -150,12 +177,12 @@ class DatabaseTests(unittest.IsolatedAsyncioTestCase):
                 10,
                 20,
                 21,
-                {"anti_spam": 22, "raid_monitor": None},
+                {"moderation": 22, "security": None},
             )
             self.assertEqual(await database.get_alert_channel(10), 20)
             self.assertEqual(await database.get_log_channel(10), 21)
             self.assertEqual(
-                await database.get_category_log_channels(10), {"anti_spam": 22}
+                await database.get_category_log_channels(10), {"moderation": 22}
             )
             with self.assertRaises(ValueError):
                 await database.set_channel_routing(10, 30, 31, {"unknown": 32})
@@ -305,7 +332,7 @@ class AuditChangeSummaryTests(unittest.TestCase):
         )
 
         fields = {field.name: field.value for field in embed.fields}
-        self.assertEqual(embed.title, "Audit Event · Member Role Update")
+        self.assertEqual(embed.title, "Member Roles Changed")
         self.assertIn("Test server", fields["Server"])
         self.assertIn("`10`", fields["Server"])
         self.assertIn("<@20>", fields["Performed by"])

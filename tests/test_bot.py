@@ -4,6 +4,8 @@ import asyncio
 import os
 import tempfile
 import unittest
+import sqlite3
+from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -30,6 +32,61 @@ def _view_text(view: discord.ui.LayoutView) -> str:
 
 
 class SentinelBotTests(unittest.IsolatedAsyncioTestCase):
+    async def test_spam_actions_are_logged_even_when_alerts_are_throttled(self) -> None:
+        bot = SimpleNamespace(
+            database=object(), alerts=SimpleNamespace(send=AsyncMock())
+        )
+        guild = SimpleNamespace(id=10)
+        member = SimpleNamespace(id=20)
+        with (
+            patch("sentinel.integrations.discord_bot.record_incident", new_callable=AsyncMock),
+            patch("sentinel.integrations.discord_bot.log_activity", new_callable=AsyncMock),
+            patch("sentinel.integrations.discord_bot.send_configured_log", new_callable=AsyncMock, return_value=30) as send,
+        ):
+            for _ in range(2):
+                await SentinelBot._report_automated_moderation(bot, guild, member, "Spam timeout", "Details")
+        self.assertEqual(send.await_count, 2)
+        self.assertEqual(bot.alerts.send.await_count, 2)
+        self.assertEqual(bot.alerts.send.await_args.kwargs["already_sent_channel_id"], 30)
+
+    async def test_startup_backs_up_before_initializing_schema(self) -> None:
+        with patch.dict(
+            os.environ,
+            {"DISCORD_TOKEN": "test-token-not-used", "DASHBOARD_ENABLED": "false"},
+            clear=True,
+        ), patch("config.load_dotenv"):
+            settings = Settings.from_env()
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            path = root / "sentinel.sqlite3"
+            with sqlite3.connect(path) as db:
+                db.execute("CREATE TABLE old_data (value INTEGER)")
+                db.execute("INSERT INTO old_data VALUES (42)")
+            settings = replace(settings, database_path=path, backup_directory=root / "backups")
+            bot = SentinelBot(settings, Database(path))
+            try:
+                with (
+                    patch.object(bot.authz, "initialize", new_callable=AsyncMock),
+                    patch.object(bot, "_load_application_owner", new_callable=AsyncMock),
+                    patch.object(bot.intel_service, "initialize", new_callable=AsyncMock),
+                    patch.object(bot.tree, "sync", new_callable=AsyncMock),
+                    patch.object(
+                        bot, "_start_supervised_task",
+                        side_effect=lambda *args: asyncio.create_task(asyncio.sleep(3600)),
+                    ),
+                ):
+                    await bot.setup_hook()
+                backups = list((root / "backups").glob("sentinel-*.sqlite3"))
+                self.assertEqual(len(backups), 1)
+                with sqlite3.connect(backups[0]) as backup:
+                    self.assertEqual(backup.execute("SELECT value FROM old_data").fetchone(), (42,))
+                    self.assertIsNone(backup.execute(
+                        "SELECT name FROM sqlite_master WHERE name='log_migrations'"
+                    ).fetchone())
+                self.assertFalse(await bot.database.log_migration_complete(10))
+            finally:
+                await bot.close()
+
     async def test_dashboard_runner_stays_alive_until_cancelled(self) -> None:
         with patch.dict(
             os.environ,
@@ -102,7 +159,7 @@ class SentinelBotTests(unittest.IsolatedAsyncioTestCase):
             )
             try:
                 self.assertTrue(bot.intents.guild_messages)
-                self.assertFalse(bot.intents.message_content)
+                self.assertTrue(bot.intents.message_content)
                 self.assertEqual(
                     {command.name for command in bot.tree.get_commands()},
                     {
@@ -131,6 +188,7 @@ class SentinelBotTests(unittest.IsolatedAsyncioTestCase):
                         "sentinel-system-check",
                         "sentinel-verify",
                         "sentinel-setup",
+                        "sentinel-legacy-logs",
                     },
                 )
                 moderation_group = bot.tree.get_command("sentinel-mod")
@@ -284,6 +342,11 @@ class SentinelBotTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("recovery attempts: 2", report)
                 self.assertIn("last error: ConnectionError", report)
                 self.assertIn("**Member verification:** math", report)
+                self.assertIn("**Log setup:** Migration is incomplete", report)
+                self.assertEqual(
+                    interaction.response.send_message.await_args.kwargs["allowed_mentions"].to_dict(),
+                    {"parse": []},
+                )
             finally:
                 await bot.close()
 
@@ -441,13 +504,7 @@ class SentinelBotTests(unittest.IsolatedAsyncioTestCase):
                     await bot.on_member_update(before, after)
 
                 activity.assert_awaited_once()
-                send_log.assert_awaited_once()
-                self.assertEqual(
-                    send_log.await_args.kwargs["category"], "member_activity"
-                )
-                self.assertIn(
-                    "<@&2>", send_log.await_args.args[2].description
-                )
+                send_log.assert_not_awaited()
             finally:
                 await bot.close()
 

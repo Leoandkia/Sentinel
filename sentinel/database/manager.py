@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 import json
+import asyncio
+from collections.abc import Awaitable, Callable
+from functools import wraps
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Concatenate, ParamSpec, TypeVar
 
 import aiosqlite
 
@@ -14,9 +17,29 @@ def _timestamp() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+P = ParamSpec("P")
+R = TypeVar("R")
+
+
+def _routing_change(
+    method: Callable[Concatenate[Database, int, P], Awaitable[R]],
+) -> Callable[Concatenate[Database, int, P], Awaitable[R]]:
+    @wraps(method)
+    async def locked(
+        self: Database, guild_id: int, *args: P.args, **kwargs: P.kwargs
+    ) -> R:
+        async with self.routing_lock(guild_id):
+            return await method(self, guild_id, *args, **kwargs)
+    return locked
+
+
 class Database:
     def __init__(self, path: Path) -> None:
         self.path = path
+        self._routing_locks: dict[int, asyncio.Lock] = {}
+
+    def routing_lock(self, guild_id: int) -> asyncio.Lock:
+        return self._routing_locks.setdefault(guild_id, asyncio.Lock())
 
     async def initialize(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -84,6 +107,15 @@ class Database:
                     category TEXT NOT NULL,
                     channel_id INTEGER NOT NULL,
                     PRIMARY KEY (guild_id, category)
+                );
+                CREATE TABLE IF NOT EXISTS legacy_log_channels (
+                    guild_id INTEGER NOT NULL,
+                    channel_id INTEGER NOT NULL,
+                    PRIMARY KEY (guild_id, channel_id)
+                );
+                CREATE TABLE IF NOT EXISTS log_migrations (
+                    guild_id INTEGER PRIMARY KEY,
+                    alert_copy_channel_id INTEGER
                 );
                 CREATE TABLE IF NOT EXISTS audit_events (
                     audit_id INTEGER PRIMARY KEY,
@@ -361,6 +393,7 @@ class Database:
             row = await cursor.fetchone()
             return int(row[0]) if row and row[0] is not None else None
 
+    @_routing_change
     async def set_alert_channel(self, guild_id: int, channel_id: int | None) -> None:
         async with aiosqlite.connect(self.path) as db:
             await db.execute(
@@ -408,6 +441,7 @@ class Database:
             row = await cursor.fetchone()
             return int(row[0]) if row and row[0] is not None else None
 
+    @_routing_change
     async def set_log_channel(self, guild_id: int, channel_id: int | None) -> None:
         async with aiosqlite.connect(self.path) as db:
             await db.execute(
@@ -438,6 +472,95 @@ class Database:
             )
             return {str(row[0]): int(row[1]) for row in await cursor.fetchall()}
 
+    async def get_legacy_alert_copy(self, guild_id: int) -> int | None:
+        async with aiosqlite.connect(self.path) as db:
+            cursor = await db.execute(
+                "SELECT alert_copy_channel_id FROM log_migrations WHERE guild_id = ?",
+                (guild_id,),
+            )
+            row = await cursor.fetchone()
+            if row:
+                return int(row[0]) if row[0] is not None else None
+            cursor = await db.execute(
+                "SELECT channel_id FROM guild_log_channels WHERE guild_id = ? AND category = 'security_reports'",
+                (guild_id,),
+            )
+            row = await cursor.fetchone()
+            return int(row[0]) if row else None
+
+    async def log_migration_complete(self, guild_id: int) -> bool:
+        async with aiosqlite.connect(self.path) as db:
+            cursor = await db.execute(
+                "SELECT 1 FROM log_migrations WHERE guild_id = ?", (guild_id,)
+            )
+            return await cursor.fetchone() is not None
+
+    async def legacy_log_channels(self, guild_id: int) -> list[int]:
+        async with aiosqlite.connect(self.path) as db:
+            cursor = await db.execute(
+                "SELECT channel_id FROM legacy_log_channels WHERE guild_id = ? ORDER BY channel_id",
+                (guild_id,),
+            )
+            return [int(row[0]) for row in await cursor.fetchall()]
+
+    async def forget_legacy_log_channel(self, guild_id: int, channel_id: int) -> None:
+        async with aiosqlite.connect(self.path) as db:
+            await db.execute(
+                "DELETE FROM legacy_log_channels WHERE guild_id = ? AND channel_id = ?",
+                (guild_id, channel_id),
+            )
+            await db.commit()
+
+    @_routing_change
+    async def complete_log_migration(
+        self, guild_id: int, routes: dict[str, int], global_alert_id: int | None
+    ) -> None:
+        if set(routes) != {"moderation", "security", "voice_logs", "audit"}:
+            raise ValueError("All four log routes are required")
+        if len(set(routes.values())) != 4:
+            raise ValueError("Log routes must use separate channels")
+        async with aiosqlite.connect(self.path) as db:
+            await db.execute("BEGIN IMMEDIATE")
+            cursor = await db.execute(
+                "SELECT category, channel_id FROM guild_log_channels WHERE guild_id = ?",
+                (guild_id,),
+            )
+            old = {str(row[0]): int(row[1]) for row in await cursor.fetchall()}
+            if old.get("bot_updates") in routes.values():
+                raise ValueError("Bot updates must use a separate channel")
+            cursor = await db.execute(
+                "SELECT alert_channel_id, log_channel_id FROM guild_settings WHERE guild_id = ?",
+                (guild_id,),
+            )
+            settings = await cursor.fetchone()
+            alert = int(settings[0]) if settings and settings[0] is not None else None
+            default = int(settings[1]) if settings and settings[1] is not None else None
+            cursor = await db.execute(
+                "SELECT alert_copy_channel_id FROM log_migrations WHERE guild_id = ?", (guild_id,)
+            )
+            existing = await cursor.fetchone()
+            copy = existing[0] if existing else old.get("security_reports")
+            protected = set(routes.values()) | {old.get("bot_updates"), alert, global_alert_id, copy, None}
+            candidates = (set(old.values()) | {default}) - protected
+            await db.executemany(
+                "INSERT OR IGNORE INTO legacy_log_channels (guild_id, channel_id) VALUES (?, ?)",
+                ((guild_id, channel_id) for channel_id in candidates),
+            )
+            await db.execute(
+                "DELETE FROM guild_log_channels WHERE guild_id = ? AND category != 'bot_updates'",
+                (guild_id,),
+            )
+            await db.executemany(
+                "INSERT INTO guild_log_channels (guild_id, category, channel_id) VALUES (?, ?, ?)",
+                ((guild_id, key, value) for key, value in routes.items()),
+            )
+            await db.execute(
+                "INSERT OR IGNORE INTO log_migrations (guild_id, alert_copy_channel_id) VALUES (?, ?)",
+                (guild_id, copy),
+            )
+            await db.commit()
+
+    @_routing_change
     async def set_category_log_channel(
         self, guild_id: int, category: str, channel_id: int | None
     ) -> None:
@@ -450,6 +573,14 @@ class Database:
                     (guild_id, category),
                 )
             else:
+                cursor = await db.execute(
+                    """SELECT category FROM guild_log_channels
+                       WHERE guild_id = ? AND channel_id = ? AND category != ?
+                       AND category IN ('moderation', 'security', 'voice_logs', 'audit', 'bot_updates')""",
+                    (guild_id, channel_id, category),
+                )
+                if await cursor.fetchone():
+                    raise ValueError("Log destinations must use separate channels")
                 await db.execute(
                     """INSERT INTO guild_log_channels (guild_id, category, channel_id)
                        VALUES (?, ?, ?)
@@ -459,6 +590,7 @@ class Database:
                 )
             await db.commit()
 
+    @_routing_change
     async def set_channel_routing(
         self,
         guild_id: int,
@@ -469,6 +601,9 @@ class Database:
         unknown_categories = set(category_channels) - set(LOG_CATEGORY_LABELS)
         if unknown_categories:
             raise ValueError(f"Unknown log categories: {sorted(unknown_categories)}")
+        channels = [channel_id for channel_id in category_channels.values() if channel_id is not None]
+        if len(channels) != len(set(channels)):
+            raise ValueError("Log destinations must use separate channels")
         async with aiosqlite.connect(self.path) as db:
             await db.execute(
                 """INSERT INTO guild_settings (guild_id, alert_channel_id, log_channel_id)
@@ -505,6 +640,7 @@ class Database:
             row = await cursor.fetchone()
             return dict(row) if row else None
 
+    @_routing_change
     async def set_verification_config(
         self,
         guild_id: int,
@@ -529,6 +665,7 @@ class Database:
             )
             await db.commit()
 
+    @_routing_change
     async def clear_verification_config(self, guild_id: int) -> bool:
         async with aiosqlite.connect(self.path) as db:
             cursor = await db.execute(

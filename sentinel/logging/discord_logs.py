@@ -1,15 +1,94 @@
 from __future__ import annotations
 
 import logging
+import re
 from datetime import datetime, timezone
 from typing import Any
 
 import discord
 
 from sentinel.database.manager import Database
-from sentinel.ui_components import embed_layout
+from sentinel.logging.categories import log_category
 
 logger = logging.getLogger(__name__)
+
+
+def _truncate(value: str, limit: int) -> str:
+    suffix = " [truncated]"
+    return value if len(value) <= limit else value[:limit - len(suffix)] + suffix
+
+_COLORS = {
+    "moderation": 0xE74C3C,
+    "security": 0xE67E22,
+    "voice_logs": 0x3498DB,
+    "audit": 0x95A5A6,
+}
+_FIELD_NAMES = {
+    "user": "User", "member": "User", "related member": "User",
+    "target": "User", "moderator": "Moderator/Executor",
+    "executor": "Moderator/Executor", "performed by": "Moderator/Executor",
+    "requested by": "Moderator/Executor", "channel": "Channel",
+    "location": "Channel", "reason": "Reason",
+}
+
+
+def log_layout(guild: discord.Guild, embed: discord.Embed, category: str) -> discord.ui.LayoutView:
+    """Render all Discord logs with one bounded Components V2 layout."""
+    grouped: dict[str, list[str]] = {
+        "User": [], "Moderator/Executor": [], "Channel": [], "Reason": [], "Details": [],
+    }
+
+    def add(name: str, value: str) -> None:
+        destination = _FIELD_NAMES.get(name.casefold(), "Details")
+        if name.casefold() == "target" and not re.search(r"<@!?\d+>", value):
+            destination = "Details"
+        grouped[destination].append(
+            value if destination != "Details" or not name or name.casefold() == "details"
+            else f"**{name}:** {value}"
+        )
+
+    if embed.description:
+        for line in embed.description.splitlines():
+            match = re.match(r"^(?:\*\*)?([^:\n*]{1,40}):(?:\*\*)?\s*(.*)$", line)
+            if match:
+                add(match.group(1).strip(), match.group(2))
+            else:
+                add("", line)
+    for field in embed.fields:
+        add(field.name, field.value)
+
+    known_names: dict[int, str] = {}
+    for values in grouped.values():
+        for value in values:
+            ids = re.findall(r"<@!?(\d+)>", value)
+            username = re.search(r"\*\*Username:\*\*\s*`?([^`\n]+)", value)
+            if len(ids) == 1 and username:
+                known_names[int(ids[0])] = username.group(1).strip()
+
+    def user_label(match: re.Match[str]) -> str:
+        user_id = int(match.group(1))
+        member = guild.get_member(user_id)
+        name = member.name if member is not None else known_names.get(user_id, "Unknown user")
+        return f"<@{user_id}> ({discord.utils.escape_markdown(name)}, `{user_id}`)"
+
+    parts = [f"# {(embed.title or 'Log event')[:256]}"]
+    if not grouped["Details"]:
+        grouped["Details"].append("No additional details.")
+    for label, values in grouped.items():
+        if values:
+            value = re.sub(r"<@!?(\d+)>", user_label, "\n".join(values))
+            parts.append(f"**{label}:** {value}")
+    timestamp = embed.timestamp or discord.utils.utcnow()
+    footer = f"-# <t:{int(timestamp.timestamp())}:F>"
+    text = "\n\n".join(parts)
+    limit = 3700 - len(footer)
+    if len(text) > limit:
+        text = text[:limit - 25] + "\n\n[Content truncated]"
+    view = discord.ui.LayoutView(timeout=None)
+    container = discord.ui.Container(accent_color=_COLORS.get(log_category(category), _COLORS["audit"]))
+    container.add_item(discord.ui.TextDisplay(f"{text}\n\n{footer}"))
+    view.add_item(container)
+    return view
 
 _MEMBER_ACTIONS = {
     "ban",
@@ -21,16 +100,28 @@ _MEMBER_ACTIONS = {
 }
 
 
+async def send_log_message(
+    channel: discord.abc.Messageable,
+    guild: discord.Guild,
+    embed: discord.Embed,
+    category: str,
+) -> None:
+    await channel.send(
+        view=log_layout(guild, embed, category),
+        allowed_mentions=discord.AllowedMentions.none(),
+    )
+
+
 async def send_configured_log(
     guild: discord.Guild,
     database: Database,
     embed: discord.Embed,
     category: str = "audit",
-) -> None:
+) -> int | None:
+    category = log_category(category)
     channel_id = await database.get_category_log_channel(guild.id, category)
     if channel_id is None:
-        channel_id = await database.get_log_channel(guild.id)
-    if channel_id is None:
+        logger.warning("Log destination not configured guild_id=%s category=%s", guild.id, category)
         return
 
     channel = guild.get_channel(channel_id)
@@ -43,9 +134,8 @@ async def send_configured_log(
         return
 
     try:
-        await channel.send(
-            view=embed_layout(embed), allowed_mentions=discord.AllowedMentions.none()
-        )
+        await send_log_message(channel, guild, embed, category)
+        return channel_id
     except discord.Forbidden:
         logger.error(
             "Missing permission to send audit log embed guild_id=%s channel_id=%s",
@@ -59,6 +149,7 @@ async def send_configured_log(
             guild.id,
             channel_id,
         )
+    return None
 
 
 def _format_value(value: Any) -> str:
@@ -175,6 +266,8 @@ def _target_value(action: str, target_id: int | None, details: dict[str, Any]) -
         lines.append(f"**Type:** {str(target_type)[:80]}")
     if target_name:
         lines.append(f"**Name:** {str(target_name)[:150]}")
+    if details.get("target_username"):
+        lines.append(f"**Username:** `{str(details['target_username'])[:100]}`")
     lines.append(f"**ID:** `{target_id}`")
     return "\n".join(lines)
 
@@ -238,8 +331,15 @@ def audit_entry_embed(
     else:
         location_value = "Server-wide (no channel context in the audit entry)"
 
+    action_titles = {
+        "ban": "Member Banned", "unban": "Member Unbanned",
+        "kick": "Member Kicked", "member_role_update": "Member Roles Changed",
+        "member_update": "Member Updated", "message_delete": "Message Deleted",
+        "message_bulk_delete": "Messages Purged", "member_move": "Member Moved",
+        "member_disconnect": "Member Disconnected",
+    }
     embed = discord.Embed(
-        title=f"Audit Event · {action.replace('_', ' ').title()}"[:256],
+        title=action_titles.get(action, action.replace("_", " ").title())[:256],
         color=discord.Color.red() if sensitive else discord.Color.blurple(),
         description=(
             "Sensitive server action recorded by Discord."
@@ -273,13 +373,13 @@ def audit_entry_embed(
                 name="Requested by", value=f"<@{moderator_id}> (`{moderator_id}`)", inline=True
             )
     if reason:
-        embed.add_field(name="Reason", value=reason[:1024], inline=False)
+        embed.add_field(name="Reason", value=_truncate(reason, 1024), inline=False)
 
     changes = details.get("changes")
     if changes:
         embed.add_field(
             name="What changed",
-            value=_format_changes(changes)[:1024],
+            value=_truncate(_format_changes(changes), 1024),
             inline=False,
         )
 
@@ -291,7 +391,7 @@ def audit_entry_embed(
         ]
         embed.add_field(
             name="Additional context",
-            value="\n".join(context_lines)[:1024],
+            value=_truncate("\n".join(context_lines), 1024),
             inline=False,
         )
 
@@ -299,7 +399,7 @@ def audit_entry_embed(
     if privileged_gains:
         embed.add_field(
             name="Privileged permissions enabled",
-            value=", ".join(str(item) for item in privileged_gains)[:1024],
+            value=_truncate(", ".join(str(item) for item in privileged_gains), 1024),
             inline=False,
         )
 

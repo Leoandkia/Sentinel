@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import tempfile
 import json
+import re
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -194,7 +195,10 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_channel_form_can_clear_server_routing(self) -> None:
         await self.database.set_channel_routing(
-            10, 20, 21, {"anti_spam": 22}
+            10, 20, 21, {"moderation": 22}
+        )
+        await self.database.complete_log_migration(
+            10, {"moderation": 22, "security": 23, "voice_logs": 24, "audit": 25}, None
         )
         route = next(
             route
@@ -207,8 +211,27 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(response.status_code, 303)
         self.assertIsNone(await self.database.get_alert_channel(10))
-        self.assertIsNone(await self.database.get_log_channel(10))
+        self.assertEqual(await self.database.get_log_channel(10), 21)
         self.assertEqual(await self.database.get_category_log_channels(10), {})
+
+    async def test_legacy_channel_deletion_requires_one_time_confirmation(self) -> None:
+        await self.database.set_category_log_channel(10, "audit", 22)
+        await self.database.complete_log_migration(
+            10, {"moderation": 30, "security": 31, "voice_logs": 32, "audit": 33}, None
+        )
+        confirm = next(route.endpoint for route in self.app.routes if getattr(route, "path", None) == "/settings/legacy-logs/confirm")
+        delete = next(route.endpoint for route in self.app.routes if getattr(route, "path", None) == "/settings/legacy-logs/delete")
+        with self.assertRaises(HTTPException):
+            await delete(_form_request("/settings/legacy-logs/delete", {"confirmation": "forged"}), ADMIN)
+        response = await confirm(
+            _form_request("/settings/legacy-logs/confirm", {"guild_id": "10", "channel_id": "22"}), ADMIN
+        )
+        token = re.search(r'name="confirmation" value="([^"]+)"', response.body.decode()).group(1)
+        with patch("sentinel.administration.dashboard.delete_legacy_channel", new_callable=AsyncMock, return_value="Deleted") as remove:
+            await delete(_form_request("/settings/legacy-logs/delete", {"confirmation": token}), ADMIN)
+            remove.assert_awaited_once()
+            with self.assertRaises(HTTPException):
+                await delete(_form_request("/settings/legacy-logs/delete", {"confirmation": token}), ADMIN)
 
     async def test_forms_reject_missing_or_wrong_csrf_token(self) -> None:
         route = next(
